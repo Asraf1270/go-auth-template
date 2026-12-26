@@ -16,8 +16,28 @@ services:
       timeout: 3s
       retries: 10
 
+  migrate:
+    image: migrate/migrate:v4.17.0
+    container_name: goauth-migrate
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./migrations:/migrations:ro
+    command:
+      - "-path=/migrations"
+      - "-database=postgres://goauth:goauth@db:5432/go_auth?sslmode=disable"
+      - "up"
+    restart: "no"
+
   api:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VERSION: dev
+        COMMIT: dev
+        BUILD_DATE: dev
     container_name: goauth-api
     env_file:
       - .env
@@ -33,6 +53,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 
 volumes:
   pgdata:

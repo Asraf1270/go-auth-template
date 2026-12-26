@@ -1,10 +1,44 @@
+# VCS
 .git
 .gitignore
+.github
+
+# Env and secrets
 .env
 .env.*
 !.env.example
+
+# Local build artifacts
 bin/
 dist/
-tmp/
+out/
+*.test
+*.out
+*.exe
+
+# Coverage and test artifacts
+coverage*.out
+coverage*.html
+
+# Editor / IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs and temp
 *.log
-coverage.out
+tmp/
+/tmp/
+
+# Docs (not needed in image; remove this line if you serve docs from the image)
+docs/
+README.md
+CONTRIBUTING.md
+CODE_OF_CONDUCT.md
+SECURITY.md
