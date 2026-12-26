@@ -2,144 +2,608 @@ openapi: 3.0.3
 info:
   title: Go Auth Starter Template API
   version: 1.0.0
-  description: Reusable authentication API.
+  description: |
+    Reusable authentication API providing registration, login, sessions,
+    profiles, and basic authorization.
+
+    **Authentication model:** Bearer access tokens (HS256 JWT, short-lived)
+    plus opaque refresh tokens (long-lived, rotated on use, stored hashed).
+
+    **Standard response envelope:**
+    - Success: `{ "success": true, "message": "...", "data": {...} }`
+    - Error: `{ "success": false, "message": "...", "errors": [{"field":"...","message":"..."}] }`
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
 
 servers:
   - url: http://localhost:8080
+    description: Local development
+
+tags:
+  - name: System
+  - name: Authentication
+  - name: Account Security
+  - name: Session Management
+  - name: Profile Management
 
 paths:
   /health:
     get:
+      tags: [System]
       summary: Liveness check
+      description: Returns 200 when the process is alive.
       responses:
-        "200":
-          description: OK
+        '200':
+          description: Alive
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleEnvelope' }
+        '500':
+          description: Should never happen (handler has no failure path)
+
   /ready:
     get:
+      tags: [System]
       summary: Readiness check
+      description: Returns 200 when the process is ready to serve traffic.
       responses:
-        "200":
+        '200':
           description: Ready
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleEnvelope' }
+
   /api/v1/auth/register:
     post:
+      tags: [Authentication]
       summary: Register a new user
+      description: |
+        Creates a user, profile, and assigns the default `user` role atomically.
+        Email is normalized (lowercased, trimmed) before storage.
+        Returns 201 on success.
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              $ref: "#/components/schemas/RegisterRequest"
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
       responses:
-        "201":
+        '201':
           description: Created
           content:
             application/json:
-              schema:
-                $ref: "#/components/schemas/RegisterResponseEnvelope"
-        "400":
-          description: Bad request
-        "409":
+              schema: { $ref: '#/components/schemas/RegisterResponseEnvelope' }
+        '400':
+          description: Malformed JSON or unknown field
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '409':
           description: Email already registered
-        "422":
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '422':
           description: Validation failed
-        "500":
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidationErrorEnvelope' }
+        '429':
+          description: Rate limited (5/min per IP per path)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '500':
           description: Internal server error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+
+  /api/v1/auth/login:
+    post:
+      tags: [Authentication]
+      summary: Log in
+      description: |
+        Verifies credentials, creates a session, returns access + refresh tokens.
+
+        Security notes:
+        - Wrong password and unknown email both return 401 with the same message.
+        - Account status must be `active`.
+        - Identifier-based throttle (default 5 failures) returns 429.
+        - IP-based rate limit (10/min) returns 429.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Tokens issued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenResponseEnvelope' }
+        '400':
+          description: Malformed JSON or unknown field
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '401':
+          description: Invalid credentials
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '403':
+          description: Account is not active
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '422':
+          description: Validation failed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidationErrorEnvelope' }
+        '429':
+          description: Too many attempts (identifier throttle or IP rate limit)
+          headers:
+            Retry-After:
+              schema: { type: integer }
+              description: Seconds until the caller may retry
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+
+  /api/v1/auth/refresh:
+    post:
+      tags: [Session Management]
+      summary: Rotate refresh token and issue new access token
+      description: |
+        Validates the presented refresh token, revokes it, issues a new access
+        and refresh pair in the same token family.
+
+        Reuse detection: presenting a previously rotated token revokes the entire
+        token family and returns 401.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshRequest' }
+      responses:
+        '200':
+          description: New tokens issued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenResponseEnvelope' }
+        '400':
+          description: Malformed JSON
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '401':
+          description: Invalid, expired, or reused refresh token
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '403':
+          description: Account inactive
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '429':
+          description: Rate limited (30/min per IP per path)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+
+  /api/v1/auth/logout:
+    post:
+      tags: [Session Management]
+      summary: Revoke the current session
+      description: |
+        Revokes the session associated with the supplied refresh token.
+        Idempotent: unknown or already-revoked tokens return 200.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshRequest' }
+      responses:
+        '200':
+          description: Logged out
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleEnvelope' }
+        '400':
+          description: Malformed JSON
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '422':
+          description: Validation failed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidationErrorEnvelope' }
+
+  /api/v1/auth/logout-all:
+    post:
+      tags: [Session Management]
+      summary: Revoke all sessions for the authenticated user
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: All sessions revoked
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleEnvelope' }
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+
+  /api/v1/auth/me:
+    get:
+      tags: [Authentication]
+      summary: Current authenticated user
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: User profile
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MeResponseEnvelope' }
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '404':
+          description: User not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+
+  /api/v1/auth/change-password:
+    post:
+      tags: [Account Security]
+      summary: Change password (revokes all sessions)
+      description: |
+        Verifies current password, validates new password, updates the hash, and
+        revokes all active sessions. The user must sign in again.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangePasswordRequest' }
+      responses:
+        '200':
+          description: Password changed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleEnvelope' }
+        '400':
+          description: Malformed JSON
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '401':
+          description: Current password incorrect, or missing/invalid access token
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '403':
+          description: Account not active
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '404':
+          description: User not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '422':
+          description: Validation failed, weak new password, or unchanged
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidationErrorEnvelope' }
+
+  /api/v1/auth/sessions:
+    get:
+      tags: [Session Management]
+      summary: List active sessions
+      description: |
+        Returns non-revoked, non-expired sessions for the caller.
+        `current` is `true` for the session whose id matches the `sid` claim of
+        the access token used for the request.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionsListEnvelope' }
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+
+  /api/v1/auth/sessions/{id}:
+    delete:
+      tags: [Session Management]
+      summary: Revoke a specific session
+      description: |
+        Revokes one session belonging to the caller. Returns 404 (not 403) when
+        the session does not exist or belongs to another user, so callers cannot
+        enumerate session ids. Revoking an already-revoked session is idempotent.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Session revoked
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleEnvelope' }
+        '400':
+          description: Missing session id
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '404':
+          description: Session not found or belongs to another user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+
+  /api/v1/profile:
+    get:
+      tags: [Profile Management]
+      summary: Get the caller's profile
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Profile
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProfileEnvelope' }
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '404':
+          description: Profile not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    patch:
+      tags: [Profile Management]
+      summary: Partial update to the caller's profile
+      description: |
+        Supply only the fields you want to change. At least one field is required.
+        `extra` is free-form JSON object for project-specific fields.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateProfileRequest' }
+      responses:
+        '200':
+          description: Updated profile
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProfileEnvelope' }
+        '400':
+          description: Malformed JSON or unknown field
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '404':
+          description: Profile not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '422':
+          description: Validation failed or empty update
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidationErrorEnvelope' }
 
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Short-lived access token (HS256 JWT, default 15 min). Send as
+        `Authorization: Bearer <token>`.
+
   schemas:
+    SimpleEnvelope:
+      type: object
+      required: [success, message]
+      properties:
+        success: { type: boolean }
+        message: { type: string }
+
+    ErrorEnvelope:
+      type: object
+      required: [success, message]
+      properties:
+        success: { type: boolean, enum: [false] }
+        message: { type: string }
+
+    ValidationErrorEnvelope:
+      type: object
+      required: [success, message]
+      properties:
+        success: { type: boolean, enum: [false] }
+        message: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              field: { type: string }
+              message: { type: string }
+
     RegisterRequest:
       type: object
       required: [email, password, profile]
       properties:
-        email:
-          type: string
-          format: email
-        password:
-          type: string
-          minLength: 8
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, minLength: 8, maxLength: 128 }
         profile:
           type: object
           required: [full_name]
           properties:
-            full_name:
-              type: string
-            phone:
-              type: string
+            full_name: { type: string, minLength: 1, maxLength: 120 }
+            phone: { type: string, maxLength: 32, nullable: true }
+
     RegisterResponseEnvelope:
       type: object
       properties:
-        success:
-          type: boolean
-        message:
-          type: string
+        success: { type: boolean }
+        message: { type: string }
         data:
           type: object
           properties:
-            id:
-              type: integer
-            email:
-              type: string
-            role:
-              type: string
+            id: { type: integer, format: int64 }
+            email: { type: string, format: email }
+            role: { type: string, example: user }
             profile:
               type: object
               properties:
-                full_name:
-                  type: string
-                phone:
-                  type: string
-                extra:
-                  type: object
+                full_name: { type: string }
+                phone: { type: string, nullable: true }
+                extra: { type: object, additionalProperties: true }
 
-    /api/v1/auth/change-password:
-      post:
-        summary: Change password (revokes all sessions)
-        security:
-          - bearerAuth: []
-        requestBody:
-          required: true
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ChangePasswordRequest" }
-        responses:
-          "200": { description: Password changed }
-          "401": { description: Current password incorrect }
-          "403": { description: Account inactive }
-          "422": { description: Validation failed }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string }
 
-    /api/v1/auth/logout-all:
-      post:
-        summary: Revoke all sessions
-        security:
-          - bearerAuth: []
-        responses:
-          "200": { description: All sessions revoked }
-          "401": { description: Unauthorized }
+    RefreshRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token: { type: string }
 
-      /api/v1/auth/sessions:
-        get:
-          summary: List active sessions
-          security:
-            - bearerAuth: []
-          responses:
-            "200":
-              description: OK
-              content:
-                application/json:
-                  schema: { $ref: "#/components/schemas/SessionsListEnvelope" }
-            "401": { description: Unauthorized }
+    ChangePasswordRequest:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password: { type: string }
+        new_password: { type: string, minLength: 8, maxLength: 128 }
 
-      /api/v1/auth/sessions/{id}:
-        delete:
-          summary: Revoke one session
-          security:
-            - bearerAuth: []
-          parameters:
-            - in: path
-              name: id
-              required: true
-              schema: { type: string }
-          responses:
-            "200": { description: Session revoked }
-            "401": { description: Unauthorized }
-            "404": { description: Session not found }
+    TokenResponseEnvelope:
+      type: object
+      properties:
+        success: { type: boolean }
+        message: { type: string }
+        data:
+          type: object
+          properties:
+            token_type: { type: string, example: Bearer }
+            access_token: { type: string }
+            access_token_expires_at: { type: string, format: date-time }
+            refresh_token: { type: string }
+            refresh_token_expires_at: { type: string, format: date-time }
+            session_id: { type: string, format: uuid }
+
+    MeResponseEnvelope:
+      type: object
+      properties:
+        success: { type: boolean }
+        message: { type: string }
+        data:
+          type: object
+          properties:
+            id: { type: integer, format: int64 }
+            email: { type: string, format: email }
+            role: { type: string }
+            profile:
+              type: object
+              properties:
+                full_name: { type: string }
+                phone: { type: string, nullable: true }
+                extra: { type: object, additionalProperties: true }
+
+    Session:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        device_name: { type: string, nullable: true }
+        ip_address: { type: string, nullable: true }
+        user_agent: { type: string, nullable: true }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time }
+        current: { type: boolean }
+
+    SessionsListEnvelope:
+      type: object
+      properties:
+        success: { type: boolean }
+        message: { type: string }
+        data:
+          type: object
+          properties:
+            sessions:
+              type: array
+              items: { $ref: '#/components/schemas/Session' }
+
+    UpdateProfileRequest:
+      type: object
+      description: All fields are optional; at least one is required.
+      properties:
+        full_name: { type: string, minLength: 1, maxLength: 120 }
+        phone: { type: string, maxLength: 32 }
+        extra:
+          type: object
+          additionalProperties: true
+          description: Free-form project-specific fields
+
+    ProfileEnvelope:
+      type: object
+      properties:
+        success: { type: boolean }
+        message: { type: string }
+        data:
+          type: object
+          properties:
+            user_id: { type: integer, format: int64 }
+            full_name: { type: string }
+            phone: { type: string, nullable: true }
+            extra: { type: object, additionalProperties: true }
+            updated_at: { type: string, format: date-time }
