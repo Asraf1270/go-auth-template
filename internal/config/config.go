@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/joho/godotenv"
@@ -20,10 +21,11 @@ type Config struct {
 }
 
 type AppConfig struct {
-	Name  string
-	Env   string
-	Port  string
-	Debug bool
+	Name        string
+	Env         string
+	Port        string
+	Debug       bool
+	CORSOrigins []string
 }
 
 type DBConfig struct {
@@ -70,10 +72,11 @@ func Load() (*Config, error) {
 
 	cfg := &Config{
 		App: AppConfig{
-			Name:  getEnv("APP_NAME", "GoAuth"),
-			Env:   getEnv("APP_ENV", "development"),
-			Port:  getEnv("APP_PORT", "8080"),
-			Debug: getEnvBool("APP_DEBUG", false),
+			Name:        getEnv("APP_NAME", "GoAuth"),
+			Env:         getEnv("APP_ENV", "development"),
+			Port:        getEnv("APP_PORT", "8080"),
+			Debug:       getEnvBool("APP_DEBUG", false),
+			CORSOrigins: splitCSV(getEnv("CORS_ORIGINS", "http://localhost:3000,http://localhost:5173")),
 		},
 		DB: DBConfig{
 			Host:     getEnv("DB_HOST", "localhost"),
@@ -194,4 +197,19 @@ func getEnvDuration(key string, fallback time.Duration) time.Duration {
 		}
 	}
 	return fallback
+}
+
+func splitCSV(s string) []string {
+	if s == "" {
+		return nil
+	}
+	parts := strings.Split(s, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

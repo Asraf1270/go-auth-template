@@ -16,3 +16,9 @@ All configuration is via environment variables. See `.env.example` for the full 
 - `AUTHORIZATION_ENABLED` defaults to `true`.
 - `VERIFICATION_ENABLED` defaults to `false` (optional modules).
 - Config is validated at startup; missing/invalid values fail fast.
+
+
+
+## Optional
+
+- `CORS_ORIGINS` — comma-separated allowed origins (default `http://localhost:3000,http://localhost:5173`)

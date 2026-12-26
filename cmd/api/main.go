@@ -11,6 +11,7 @@ import (
 	"github.com/Asraf1270/go-auth-template/internal/authorization"
 	"github.com/Asraf1270/go-auth-template/internal/config"
 	"github.com/Asraf1270/go-auth-template/internal/database"
+	"github.com/Asraf1270/go-auth-template/internal/middleware"
 	"github.com/Asraf1270/go-auth-template/internal/profile"
 	"github.com/Asraf1270/go-auth-template/internal/security"
 	"github.com/Asraf1270/go-auth-template/internal/server"
@@ -84,6 +85,8 @@ func main() {
 		JWT:             jwt,
 		AuthzRepo:       authzRepo,
 		AuthorizationOn: cfg.Auth.AuthorizationEnabled,
+		RateLimitStore:  middleware.NewMemoryStore(),
+		CORSOrigins:     cfg.App.CORSOrigins,
 	})
 	srv := server.New(cfg, router)
 

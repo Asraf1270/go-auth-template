@@ -91,3 +91,11 @@ jobs:
           DB_SSLMODE: disable
           TEST_DSN: postgres://goauth:goauth@localhost:5432/go_auth_test?sslmode=disable
         run: go test ./... -count=1
+
+      - name: Secret scan
+        run: |
+          if git grep -nE '(JWT_SECRET|DB_PASSWORD|SMTP_PASSWORD)=(?!dev-|$)' -- '.env*' '!.env.example' 2>/dev/null; then
+            echo "Potential secret committed in .env*"
+            exit 1
+          fi
+          echo "No obvious secrets in tracked .env files"

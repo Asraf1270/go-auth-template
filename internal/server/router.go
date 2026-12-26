@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
@@ -20,20 +21,28 @@ type Deps struct {
 	JWT             *security.JWTManager
 	AuthzRepo       *authorization.Repository
 	AuthorizationOn bool
+	RateLimitStore  appmw.RateLimitStore
+	CORSOrigins     []string
 }
 
 func NewRouter(deps Deps) http.Handler {
 	r := chi.NewRouter()
 
+	// --- All global middlewares BEFORE any route ---
+	corsOrigins := deps.CORSOrigins
+	if len(corsOrigins) == 0 {
+		corsOrigins = []string{"http://localhost:3000", "http://localhost:5173"}
+	}
+
 	r.Use(chimw.RequestID)
 	r.Use(chimw.RealIP)
 	r.Use(chimw.Logger)
 	r.Use(appmw.Recovery)
-	r.Use(appmw.CORS([]string{
-		"http://localhost:3000",
-		"http://localhost:5173",
-	}))
+	r.Use(appmw.SecurityHeaders())
+	r.Use(appmw.BodyLimit(1 << 20)) // 1 MiB
+	r.Use(appmw.CORS(corsOrigins))
 
+	// --- Routes ---
 	r.Get("/health", healthHandler)
 	r.Get("/ready", readyHandler)
 
@@ -44,11 +53,19 @@ func NewRouter(deps Deps) http.Handler {
 		fetchRoles = func(_ context.Context, _ int64) ([]string, error) { return nil, nil }
 	}
 
+	rlStore := deps.RateLimitStore
+	if rlStore == nil {
+		rlStore = appmw.NewMemoryStore()
+	}
+	loginLimiter := appmw.RateLimit(rlStore, appmw.RateLimitByIPAndRoute, 10, time.Minute)
+	registerLimiter := appmw.RateLimit(rlStore, appmw.RateLimitByIPAndRoute, 5, time.Minute)
+	refreshLimiter := appmw.RateLimit(rlStore, appmw.RateLimitByIPAndRoute, 30, time.Minute)
+
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Route("/auth", func(r chi.Router) {
-			r.Post("/register", deps.AuthHandler.Register)
-			r.Post("/login", deps.AuthHandler.Login)
-			r.Post("/refresh", deps.AuthHandler.Refresh)
+			r.With(registerLimiter).Post("/register", deps.AuthHandler.Register)
+			r.With(loginLimiter).Post("/login", deps.AuthHandler.Login)
+			r.With(refreshLimiter).Post("/refresh", deps.AuthHandler.Refresh)
 			r.Post("/logout", deps.AuthHandler.Logout)
 
 			r.Group(func(r chi.Router) {
@@ -63,7 +80,6 @@ func NewRouter(deps Deps) http.Handler {
 			})
 		})
 
-		// Profile endpoints
 		r.Route("/profile", func(r chi.Router) {
 			r.Use(appmw.Authenticate(deps.JWT))
 			r.Use(appmw.WithPrincipal(fetchRoles))
