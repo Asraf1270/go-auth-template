@@ -19,6 +19,9 @@ type Service struct {
 	repo        *Repository
 	sessions    *session.Repository
 	jwt         *security.JWTManager
+	throttler   *security.Throttler
+	attempts    *security.LoginAttemptRepo
+	audit       *security.AuditLogger
 	defaultRole string
 	passwordMin int
 	accessTTL   time.Duration
@@ -30,6 +33,9 @@ func NewService(
 	repo *Repository,
 	sessions *session.Repository,
 	jwt *security.JWTManager,
+	throttler *security.Throttler,
+	attempts *security.LoginAttemptRepo,
+	audit *security.AuditLogger,
 	defaultRole string,
 	passwordMin int,
 	accessTTL, refreshTTL time.Duration,
@@ -38,6 +44,9 @@ func NewService(
 		repo:        repo,
 		sessions:    sessions,
 		jwt:         jwt,
+		throttler:   throttler,
+		attempts:    attempts,
+		audit:       audit,
 		defaultRole: defaultRole,
 		passwordMin: passwordMin,
 		accessTTL:   accessTTL,
@@ -46,7 +55,7 @@ func NewService(
 	}
 }
 
-// --- Register (unchanged behavior) ---
+// --- Register ---
 
 type RegisterInput struct {
 	Email    string
@@ -54,7 +63,7 @@ type RegisterInput struct {
 	Profile  RegisterProfileRequest
 }
 
-func (s *Service) Register(ctx context.Context, req RegisterRequest) (*RegisterResponse, error) {
+func (s *Service) Register(ctx context.Context, req RegisterRequest, info ClientInfo) (*RegisterResponse, error) {
 	if err := s.validate.Struct(req); err != nil {
 		return nil, &ValidationError{Err: err}
 	}
@@ -91,6 +100,10 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*RegisterR
 		return nil, err
 	}
 
+	_ = s.audit.Log(ctx, userID, security.EventRegister, info.IPAddress, info.UserAgent, map[string]any{
+		"email": email,
+	})
+
 	return &RegisterResponse{
 		ID:    userID,
 		Email: email,
@@ -106,7 +119,6 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*RegisterR
 
 // --- Login ---
 
-// ClientInfo carries request metadata captured from the HTTP layer.
 type ClientInfo struct {
 	DeviceName *string
 	IPAddress  *string
@@ -120,31 +132,70 @@ func (s *Service) Login(ctx context.Context, req LoginRequest, info ClientInfo) 
 
 	email := normalizeEmail(req.Email)
 
-	// 1. Look up user
+	// 1. Throttle check (by identifier)
+	blocked, wait, err := s.throttler.IsBlocked(ctx, email)
+	if err != nil {
+		return nil, err
+	}
+	if blocked {
+		_ = s.attempts.Record(ctx, email, info.IPAddress, false)
+		_ = s.audit.Log(ctx, 0, security.EventLoginThrottled, info.IPAddress, info.UserAgent, map[string]any{
+			"email":     email,
+			"wait_secs": int(wait.Seconds()),
+		})
+		return nil, &TooManyAttemptsError{RetryAfter: wait}
+	}
+
+	// 2. Look up user
 	user, err := s.repo.GetByEmail(ctx, email)
 	if err != nil {
 		return nil, err
 	}
 	if user == nil {
-		// Do not reveal whether the email exists.
+		_ = s.attempts.Record(ctx, email, info.IPAddress, false)
+		_ = s.audit.Log(ctx, 0, security.EventLoginFailed, info.IPAddress, info.UserAgent, map[string]any{
+			"email":  email,
+			"reason": "unknown_email",
+		})
 		return nil, ErrInvalidCredentials
 	}
 
-	// 2. Account status
-	if !user.IsActive {
+	// 3. Status
+	if !user.IsAuthenticatable() {
+		_ = s.attempts.Record(ctx, email, info.IPAddress, false)
+		_ = s.audit.Log(ctx, user.ID, security.EventLoginFailed, info.IPAddress, info.UserAgent, map[string]any{
+			"reason": "inactive",
+			"status": user.Status,
+		})
 		return nil, ErrAccountInactive
 	}
 
-	// 3. Verify password
+	// 4. Password verify
 	ok, err := security.VerifyPassword(req.Password, user.PasswordHash)
 	if err != nil {
+		_ = s.attempts.Record(ctx, email, info.IPAddress, false)
 		return nil, ErrInvalidCredentials
 	}
 	if !ok {
+		_ = s.attempts.Record(ctx, email, info.IPAddress, false)
+		_ = s.audit.Log(ctx, user.ID, security.EventLoginFailed, info.IPAddress, info.UserAgent, map[string]any{
+			"reason": "wrong_password",
+		})
 		return nil, ErrInvalidCredentials
 	}
 
-	// 4. Resolve primary role
+	// 5. On success: record success (resets counter logically), clear failures
+	_ = s.attempts.Record(ctx, email, info.IPAddress, true)
+	_ = s.attempts.ClearFailuresFor(ctx, email)
+
+	// 6. Rehash if parameters upgraded
+	if needs, _ := security.NeedsRehash(user.PasswordHash, security.DefaultArgon2Params); needs {
+		if newHash, err := security.HashPassword(req.Password, security.DefaultArgon2Params); err == nil {
+			_ = s.repo.UpdatePassword(ctx, user.ID, newHash)
+		}
+	}
+
+	// 7. Role
 	role, err := s.repo.GetPrimaryRoleForUser(ctx, user.ID)
 	if err != nil {
 		return nil, err
@@ -153,13 +204,13 @@ func (s *Service) Login(ctx context.Context, req LoginRequest, info ClientInfo) 
 		role = s.defaultRole
 	}
 
-	// 5. Access token
+	// 8. Access token
 	accessToken, accessExp, err := s.jwt.Generate(user.ID, user.Email, role)
 	if err != nil {
 		return nil, err
 	}
 
-	// 6. Refresh token + session (new family)
+	// 9. Session + refresh token
 	rawRefresh, refreshHash, err := security.GenerateRefreshToken()
 	if err != nil {
 		return nil, err
@@ -175,6 +226,10 @@ func (s *Service) Login(ctx context.Context, req LoginRequest, info ClientInfo) 
 	if err != nil {
 		return nil, err
 	}
+
+	_ = s.audit.Log(ctx, user.ID, security.EventLoginSuccess, info.IPAddress, info.UserAgent, map[string]any{
+		"session_id": sessionID,
+	})
 
 	return &TokenResponse{
 		TokenType:       "Bearer",
@@ -202,9 +257,11 @@ func (s *Service) Refresh(ctx context.Context, req RefreshRequest, info ClientIn
 		return nil, ErrInvalidToken
 	}
 
-	// Reuse detection: a revoked token presented again → revoke the whole family.
 	if sess.RevokedAt != nil {
 		_ = s.sessions.RevokeByFamily(ctx, sess.TokenFamilyID)
+		_ = s.audit.Log(ctx, sess.UserID, security.EventTokenReuse, info.IPAddress, info.UserAgent, map[string]any{
+			"family_id": sess.TokenFamilyID,
+		})
 		return nil, ErrTokenReuse
 	}
 	if time.Now().After(sess.ExpiresAt) {
@@ -218,7 +275,7 @@ func (s *Service) Refresh(ctx context.Context, req RefreshRequest, info ClientIn
 	if user == nil {
 		return nil, ErrInvalidToken
 	}
-	if !user.IsActive {
+	if !user.IsAuthenticatable() {
 		return nil, ErrAccountInactive
 	}
 
@@ -232,7 +289,6 @@ func (s *Service) Refresh(ctx context.Context, req RefreshRequest, info ClientIn
 		return nil, err
 	}
 
-	// Rotate: revoke old, insert new in the same family.
 	rawRefresh, refreshHash, err := security.GenerateRefreshToken()
 	if err != nil {
 		return nil, err
@@ -262,7 +318,7 @@ func (s *Service) Refresh(ctx context.Context, req RefreshRequest, info ClientIn
 
 // --- Logout ---
 
-func (s *Service) Logout(ctx context.Context, req LogoutRequest) error {
+func (s *Service) Logout(ctx context.Context, req LogoutRequest, info ClientInfo) error {
 	if err := s.validate.Struct(req); err != nil {
 		return &ValidationError{Err: err}
 	}
@@ -272,10 +328,15 @@ func (s *Service) Logout(ctx context.Context, req LogoutRequest) error {
 		return err
 	}
 	if sess == nil {
-		// Idempotent: nothing to revoke.
 		return nil
 	}
-	return s.sessions.Revoke(ctx, sess.ID)
+	if err := s.sessions.Revoke(ctx, sess.ID); err != nil {
+		return err
+	}
+	_ = s.audit.Log(ctx, sess.UserID, security.EventLogout, info.IPAddress, info.UserAgent, map[string]any{
+		"session_id": sess.ID,
+	})
+	return nil
 }
 
 // --- Me ---
@@ -288,7 +349,6 @@ func (s *Service) GetMe(ctx context.Context, userID int64) (*UserWithProfile, er
 	if user == nil {
 		return nil, nil
 	}
-
 	profile, err := s.repo.GetProfileByUserID(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -296,12 +356,10 @@ func (s *Service) GetMe(ctx context.Context, userID int64) (*UserWithProfile, er
 	if profile == nil {
 		profile = &Profile{}
 	}
-
 	role, err := s.repo.GetPrimaryRoleForUser(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
-
 	return &UserWithProfile{
 		ID:      user.ID,
 		Email:   user.Email,
@@ -310,7 +368,107 @@ func (s *Service) GetMe(ctx context.Context, userID int64) (*UserWithProfile, er
 	}, nil
 }
 
-// --- helpers ---
+// --- Change password ---
+
+// ChangePassword verifies the current password, validates the new one, updates
+// the hash, revokes all sessions (forcing re-login), and audits the event.
+func (s *Service) ChangePassword(
+	ctx context.Context,
+	userID int64,
+	req ChangePasswordRequest,
+	info ClientInfo,
+) error {
+	if err := s.validate.Struct(req); err != nil {
+		return &ValidationError{Err: err}
+	}
+	if len(req.NewPassword) < s.passwordMin || len(req.NewPassword) > 128 {
+		return ErrWeakPassword
+	}
+	if req.CurrentPassword == req.NewPassword {
+		return ErrPasswordUnchanged
+	}
+
+	user, err := s.repo.GetByID(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if user == nil {
+		return ErrUserNotFound
+	}
+	if !user.IsAuthenticatable() {
+		return ErrAccountInactive
+	}
+
+	ok, err := security.VerifyPassword(req.CurrentPassword, user.PasswordHash)
+	if err != nil || !ok {
+		return ErrInvalidCredentials
+	}
+
+	newHash, err := security.HashPassword(req.NewPassword, security.DefaultArgon2Params)
+	if err != nil {
+		return fmt.Errorf("hash new password: %w", err)
+	}
+
+	if err := s.repo.UpdatePassword(ctx, userID, newHash); err != nil {
+		return err
+	}
+
+	// Revoke all sessions. Per Plan.md §6.2: change-password revokes existing
+	// sessions and requires reauthentication.
+	if err := s.sessions.RevokeAllForUser(ctx, userID); err != nil {
+		return err
+	}
+
+	_ = s.audit.Log(ctx, userID, security.EventPasswordChanged, info.IPAddress, info.UserAgent, nil)
+	return nil
+}
+
+// --- Account status (used by future admin API; also safe to call from tests) ---
+
+// SuspendAccount sets status=suspended and revokes all sessions.
+func (s *Service) SuspendAccount(ctx context.Context, userID int64, info ClientInfo) error {
+	if err := s.repo.SetStatus(ctx, userID, "suspended"); err != nil {
+		return err
+	}
+	if err := s.sessions.RevokeAllForUser(ctx, userID); err != nil {
+		return err
+	}
+	_ = s.audit.Log(ctx, userID, security.EventAccountSuspend, info.IPAddress, info.UserAgent, nil)
+	return nil
+}
+
+// DisableAccount sets status=disabled and revokes all sessions.
+func (s *Service) DisableAccount(ctx context.Context, userID int64, info ClientInfo) error {
+	if err := s.repo.SetStatus(ctx, userID, "disabled"); err != nil {
+		return err
+	}
+	if err := s.sessions.RevokeAllForUser(ctx, userID); err != nil {
+		return err
+	}
+	_ = s.audit.Log(ctx, userID, security.EventAccountDisable, info.IPAddress, info.UserAgent, nil)
+	return nil
+}
+
+// ActivateAccount sets status=active.
+func (s *Service) ActivateAccount(ctx context.Context, userID int64, info ClientInfo) error {
+	if err := s.repo.SetStatus(ctx, userID, "active"); err != nil {
+		return err
+	}
+	_ = s.audit.Log(ctx, userID, security.EventAccountActivate, info.IPAddress, info.UserAgent, nil)
+	return nil
+}
+
+// --- errors & helpers ---
+
+type TooManyAttemptsError struct {
+	RetryAfter time.Duration
+}
+
+func (e *TooManyAttemptsError) Error() string {
+	return fmt.Sprintf("too many attempts; retry after %s", e.RetryAfter)
+}
+
+func (e *TooManyAttemptsError) Unwrap() error { return ErrTooManyAttempts }
 
 type ValidationError struct {
 	Err error

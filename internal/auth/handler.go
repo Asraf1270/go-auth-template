@@ -6,6 +6,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/go-playground/validator/v10"
@@ -22,14 +23,12 @@ func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
 }
 
-// Register handles POST /api/v1/auth/register.
 func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	var req RegisterRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-
-	res, err := h.service.Register(r.Context(), req)
+	res, err := h.service.Register(r.Context(), req, clientInfo(r))
 	if err != nil {
 		h.writeRegisterError(w, err)
 		return
@@ -37,41 +36,25 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	response.Created(w, "User registered successfully.", res)
 }
 
-// Login handles POST /api/v1/auth/login.
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	var req LoginRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-
-	info := ClientInfo{
-		DeviceName: optionalHeader(r, "X-Device-Name"),
-		IPAddress:  optionalIP(r),
-		UserAgent:  optionalHeader(r, "User-Agent"),
-	}
-
-	res, err := h.service.Login(r.Context(), req, info)
+	res, err := h.service.Login(r.Context(), req, clientInfo(r))
 	if err != nil {
-		h.writeLoginError(w, err)
+		h.writeLoginError(w, r, err)
 		return
 	}
 	response.OK(w, "Login successful.", res)
 }
 
-// Refresh handles POST /api/v1/auth/refresh.
 func (h *Handler) Refresh(w http.ResponseWriter, r *http.Request) {
 	var req RefreshRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-
-	info := ClientInfo{
-		DeviceName: optionalHeader(r, "X-Device-Name"),
-		IPAddress:  optionalIP(r),
-		UserAgent:  optionalHeader(r, "User-Agent"),
-	}
-
-	res, err := h.service.Refresh(r.Context(), req, info)
+	res, err := h.service.Refresh(r.Context(), req, clientInfo(r))
 	if err != nil {
 		h.writeRefreshError(w, err)
 		return
@@ -79,34 +62,33 @@ func (h *Handler) Refresh(w http.ResponseWriter, r *http.Request) {
 	response.OK(w, "Tokens refreshed.", res)
 }
 
-// Logout handles POST /api/v1/auth/logout.
 func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	var req LogoutRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if err := h.service.Logout(r.Context(), req); err != nil {
+	if err := h.service.Logout(r.Context(), req, clientInfo(r)); err != nil {
 		var ve *ValidationError
 		if errors.As(err, &ve) {
 			response.Error(w, http.StatusUnprocessableEntity, "Validation failed.", toFieldErrors(ve)...)
 			return
 		}
+		log.Printf("logout error: %v", err)
 		response.Error(w, http.StatusInternalServerError, "Internal server error.")
 		return
 	}
 	response.OK(w, "Logged out.", nil)
 }
 
-// Me handles GET /api/v1/auth/me. Requires Authenticate middleware.
 func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 	claims, ok := appmw.ClaimsFromContext(r.Context())
 	if !ok {
 		response.Error(w, http.StatusUnauthorized, "Unauthorized.")
 		return
 	}
-
 	u, err := h.service.GetMe(r.Context(), claims.UserID)
 	if err != nil {
+		log.Printf("me error: %v", err)
 		response.Error(w, http.StatusInternalServerError, "Internal server error.")
 		return
 	}
@@ -115,6 +97,23 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response.OK(w, "OK.", u)
+}
+
+func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
+	claims, ok := appmw.ClaimsFromContext(r.Context())
+	if !ok {
+		response.Error(w, http.StatusUnauthorized, "Unauthorized.")
+		return
+	}
+	var req ChangePasswordRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if err := h.service.ChangePassword(r.Context(), claims.UserID, req, clientInfo(r)); err != nil {
+		h.writeChangePasswordError(w, err)
+		return
+	}
+	response.OK(w, "Password changed. Please sign in again.", nil)
 }
 
 // --- helpers ---
@@ -127,6 +126,14 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 		return false
 	}
 	return true
+}
+
+func clientInfo(r *http.Request) ClientInfo {
+	return ClientInfo{
+		DeviceName: optionalHeader(r, "X-Device-Name"),
+		IPAddress:  optionalIP(r),
+		UserAgent:  optionalHeader(r, "User-Agent"),
+	}
 }
 
 func (h *Handler) writeRegisterError(w http.ResponseWriter, err error) {
@@ -143,14 +150,25 @@ func (h *Handler) writeRegisterError(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrWeakPassword):
 		response.Error(w, http.StatusUnprocessableEntity, "Password does not meet requirements.")
 	default:
+		log.Printf("register error: %v", err)
 		response.Error(w, http.StatusInternalServerError, "Internal server error.")
 	}
 }
 
-func (h *Handler) writeLoginError(w http.ResponseWriter, err error) {
+func (h *Handler) writeLoginError(w http.ResponseWriter, r *http.Request, err error) {
 	var ve *ValidationError
 	if errors.As(err, &ve) {
 		response.Error(w, http.StatusUnprocessableEntity, "Validation failed.", toFieldErrors(ve)...)
+		return
+	}
+	var tooMany *TooManyAttemptsError
+	if errors.As(err, &tooMany) {
+		secs := int(tooMany.RetryAfter.Seconds())
+		if secs < 1 {
+			secs = 1
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		response.Error(w, http.StatusTooManyRequests, "Too many failed attempts. Try again later.")
 		return
 	}
 	switch {
@@ -178,6 +196,30 @@ func (h *Handler) writeRefreshError(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrAccountInactive):
 		response.Error(w, http.StatusForbidden, "Account is not active.")
 	default:
+		log.Printf("refresh error: %v", err)
+		response.Error(w, http.StatusInternalServerError, "Internal server error.")
+	}
+}
+
+func (h *Handler) writeChangePasswordError(w http.ResponseWriter, err error) {
+	var ve *ValidationError
+	if errors.As(err, &ve) {
+		response.Error(w, http.StatusUnprocessableEntity, "Validation failed.", toFieldErrors(ve)...)
+		return
+	}
+	switch {
+	case errors.Is(err, ErrInvalidCredentials):
+		response.Error(w, http.StatusUnauthorized, "Current password is incorrect.")
+	case errors.Is(err, ErrWeakPassword):
+		response.Error(w, http.StatusUnprocessableEntity, "Password does not meet requirements.")
+	case errors.Is(err, ErrPasswordUnchanged):
+		response.Error(w, http.StatusUnprocessableEntity, "New password must differ from current password.")
+	case errors.Is(err, ErrAccountInactive):
+		response.Error(w, http.StatusForbidden, "Account is not active.")
+	case errors.Is(err, ErrUserNotFound):
+		response.Error(w, http.StatusNotFound, "User not found.")
+	default:
+		log.Printf("change-password error: %v", err)
 		response.Error(w, http.StatusInternalServerError, "Internal server error.")
 	}
 }
@@ -205,8 +247,6 @@ func optionalHeader(r *http.Request, name string) *string {
 }
 
 func optionalIP(r *http.Request) *string {
-	// Prefer the RealIP-middleware value if present; otherwise parse RemoteAddr.
-	// chi's RealIP sets r.RemoteAddr to the forwarded client IP without a port.
 	host := r.RemoteAddr
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h

@@ -41,7 +41,15 @@ func newTestService(t *testing.T, db *database.DB) *auth.Service {
 	)
 	authRepo := auth.NewRepository(db.DB)
 	sessRepo := session.NewRepository(db.DB)
-	return auth.NewService(authRepo, sessRepo, jwt, "user", 8, 5*time.Minute, 24*time.Hour)
+	attempts := security.NewLoginAttemptRepo(db.DB)
+	throttler := security.NewThrottler(attempts, 5, 15*time.Minute, 24*time.Hour)
+	audit := security.NewAuditLogger(db.DB)
+
+	return auth.NewService(
+		authRepo, sessRepo, jwt,
+		throttler, attempts, audit,
+		"user", 8, 5*time.Minute, 24*time.Hour,
+	)
 }
 
 func TestRegister_Success(t *testing.T) {
@@ -60,7 +68,7 @@ func TestRegister_Success(t *testing.T) {
 		Email:    email,
 		Password: "StrongPassword123",
 		Profile:  auth.RegisterProfileRequest{FullName: "Test User"},
-	})
+	}, auth.ClientInfo{})
 	if err != nil {
 		t.Fatalf("Register error: %v", err)
 	}
@@ -74,13 +82,13 @@ func TestRegister_Success(t *testing.T) {
 		t.Fatalf("expected role 'user', got %q", res.Role)
 	}
 
-	var isActive bool
-	err = db.QueryRowContext(ctx, `SELECT is_active FROM users WHERE id = $1`, res.ID).Scan(&isActive)
+	var status string
+	err = db.QueryRowContext(ctx, `SELECT status FROM users WHERE id = $1`, res.ID).Scan(&status)
 	if err != nil {
-		t.Fatalf("select is_active: %v", err)
+		t.Fatalf("select status: %v", err)
 	}
-	if !isActive {
-		t.Fatal("expected new user to be active")
+	if status != "active" {
+		t.Fatalf("expected status active, got %q", status)
 	}
 
 	var roleName string
@@ -112,10 +120,10 @@ func TestRegister_DuplicateEmail(t *testing.T) {
 		Password: "StrongPassword123",
 		Profile:  auth.RegisterProfileRequest{FullName: "Dup User"},
 	}
-	if _, err := svc.Register(ctx, req); err != nil {
+	if _, err := svc.Register(ctx, req, auth.ClientInfo{}); err != nil {
 		t.Fatalf("first register failed: %v", err)
 	}
-	_, err := svc.Register(ctx, req)
+	_, err := svc.Register(ctx, req, auth.ClientInfo{})
 	if err == nil {
 		t.Fatal("expected error on duplicate email")
 	}

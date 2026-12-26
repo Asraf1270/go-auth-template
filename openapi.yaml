@@ -90,3 +90,20 @@ components:
                   type: string
                 extra:
                   type: object
+  
+  
+    /api/v1/auth/change-password:
+      post:
+        summary: Change password (revokes all sessions)
+        security:
+          - bearerAuth: []
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChangePasswordRequest' }
+        responses:
+          '200': { description: Password changed }
+          '401': { description: Current password incorrect }
+          '403': { description: Account inactive }
+          '422': { description: Validation failed }

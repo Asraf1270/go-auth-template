@@ -5,6 +5,7 @@ import (
 	"log"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/Asraf1270/go-auth-template/internal/auth"
 	"github.com/Asraf1270/go-auth-template/internal/config"
@@ -40,13 +41,26 @@ func main() {
 		cfg.Tokens.AccessTokenTTL,
 	)
 
+	// Security services
+	attempts := security.NewLoginAttemptRepo(db.DB)
+	throttler := security.NewThrottler(
+		attempts,
+		cfg.Security.LoginMaxAttempts,
+		cfg.Security.LoginLockoutDuration,
+		24*time.Hour,
+	)
+	audit := security.NewAuditLogger(db.DB)
+
+	// Auth module
 	authRepo := auth.NewRepository(db.DB)
 	sessionRepo := session.NewRepository(db.DB)
-
 	authService := auth.NewService(
 		authRepo,
 		sessionRepo,
 		jwt,
+		throttler,
+		attempts,
+		audit,
 		cfg.Auth.DefaultRole,
 		cfg.Security.PasswordMinLength,
 		cfg.Tokens.AccessTokenTTL,

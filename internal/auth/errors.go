@@ -10,4 +10,7 @@ var (
 	ErrAccountInactive    = errors.New("auth: account is not active")
 	ErrInvalidToken       = errors.New("auth: invalid token")
 	ErrTokenReuse         = errors.New("auth: refresh token reuse detected")
+	ErrTooManyAttempts    = errors.New("auth: too many failed attempts")
+	ErrPasswordUnchanged  = errors.New("auth: new password must differ from current")
+	ErrUserNotFound       = errors.New("auth: user not found")
 )

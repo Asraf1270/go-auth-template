@@ -96,9 +96,9 @@ func (r *Repository) CreateUserWithProfile(
 func (r *Repository) GetByID(ctx context.Context, id int64) (*User, error) {
 	var u User
 	err := r.db.QueryRowContext(ctx, `
-		SELECT id, email, password_hash, is_active, created_at, updated_at
+		SELECT id, email, password_hash, is_active, status, password_changed_at, created_at, updated_at
 		FROM users WHERE id = $1
-	`, id).Scan(&u.ID, &u.Email, &u.PasswordHash, &u.IsActive, &u.CreatedAt, &u.UpdatedAt)
+	`, id).Scan(&u.ID, &u.Email, &u.PasswordHash, &u.IsActive, &u.Status, &u.PasswordChangedAt, &u.CreatedAt, &u.UpdatedAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
@@ -112,9 +112,9 @@ func (r *Repository) GetByID(ctx context.Context, id int64) (*User, error) {
 func (r *Repository) GetByEmail(ctx context.Context, email string) (*User, error) {
 	var u User
 	err := r.db.QueryRowContext(ctx, `
-		SELECT id, email, password_hash, is_active, created_at, updated_at
+		SELECT id, email, password_hash, is_active, status, password_changed_at, created_at, updated_at
 		FROM users WHERE email = $1
-	`, email).Scan(&u.ID, &u.Email, &u.PasswordHash, &u.IsActive, &u.CreatedAt, &u.UpdatedAt)
+	`, email).Scan(&u.ID, &u.Email, &u.PasswordHash, &u.IsActive, &u.Status, &u.PasswordChangedAt, &u.CreatedAt, &u.UpdatedAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
@@ -170,6 +170,33 @@ func (r *Repository) Ping(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	return r.db.PingContext(ctx)
+}
+
+// UpdatePassword sets a new password hash and bumps password_changed_at.
+func (r *Repository) UpdatePassword(ctx context.Context, userID int64, newHash string) error {
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE users
+		SET password_hash = $2, password_changed_at = NOW(), updated_at = NOW()
+		WHERE id = $1
+	`, userID, newHash)
+	if err != nil {
+		return fmt.Errorf("update password: %w", err)
+	}
+	return nil
+}
+
+// SetStatus updates the user's status column. Suspending or disabling must be
+// accompanied by session revocation (done by the service).
+func (r *Repository) SetStatus(ctx context.Context, userID int64, status string) error {
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE users
+		SET status = $2, is_active = ($2 = 'active'), updated_at = NOW()
+		WHERE id = $1
+	`, userID, status)
+	if err != nil {
+		return fmt.Errorf("set status: %w", err)
+	}
+	return nil
 }
 
 func isUniqueViolation(err error) bool {
