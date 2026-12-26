@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: goauth
+          POSTGRES_PASSWORD: goauth
+          POSTGRES_DB: go_auth
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U goauth -d go_auth"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+
+      - name: Format check
+        run: |
+          if [ -n "$(gofmt -l .)" ]; then
+            echo "Files not formatted:"
+            gofmt -l .
+            exit 1
+          fi
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        env:
+          DB_HOST: localhost
+          DB_PORT: "5432"
+          DB_USER: goauth
+          DB_PASSWORD: goauth
+          DB_NAME: go_auth
+          DB_SSLMODE: disable
+        run: go test ./... -count=1
+
+      - name: Race detector
+        env:
+          DB_HOST: localhost
+          DB_PORT: "5432"
+          DB_USER: goauth
+          DB_PASSWORD: goauth
+          DB_NAME: go_auth
+          DB_SSLMODE: disable
+        run: go test -race ./... -count=1
+
+      - name: Build
+        run: go build ./...
+
+      - name: govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
