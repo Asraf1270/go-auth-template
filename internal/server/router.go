@@ -1,19 +1,23 @@
 package server
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
 
 	"github.com/Asraf1270/go-auth-template/internal/auth"
+	"github.com/Asraf1270/go-auth-template/internal/authorization"
 	appmw "github.com/Asraf1270/go-auth-template/internal/middleware"
 	"github.com/Asraf1270/go-auth-template/internal/security"
 )
 
 type Deps struct {
-	AuthHandler *auth.Handler
-	JWT         *security.JWTManager
+	AuthHandler     *auth.Handler
+	JWT             *security.JWTManager
+	AuthzRepo       *authorization.Repository
+	AuthorizationOn bool
 }
 
 func NewRouter(deps Deps) http.Handler {
@@ -31,6 +35,15 @@ func NewRouter(deps Deps) http.Handler {
 	r.Get("/health", healthHandler)
 	r.Get("/ready", readyHandler)
 
+	// Provide a principal fetcher; falls back to JWT-only roles when the
+	// authorization module is disabled.
+	var fetchRoles func(context.Context, int64) ([]string, error)
+	if deps.AuthorizationOn && deps.AuthzRepo != nil {
+		fetchRoles = deps.AuthzRepo.RolesForUser
+	} else {
+		fetchRoles = func(_ context.Context, _ int64) ([]string, error) { return nil, nil }
+	}
+
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Route("/auth", func(r chi.Router) {
 			r.Post("/register", deps.AuthHandler.Register)
@@ -40,10 +53,10 @@ func NewRouter(deps Deps) http.Handler {
 
 			r.Group(func(r chi.Router) {
 				r.Use(appmw.Authenticate(deps.JWT))
+				r.Use(appmw.WithPrincipal(fetchRoles))
 
 				r.Get("/me", deps.AuthHandler.Me)
 				r.Post("/change-password", deps.AuthHandler.ChangePassword)
-
 				r.Post("/logout-all", deps.AuthHandler.LogoutAll)
 				r.Get("/sessions", deps.AuthHandler.ListSessions)
 				r.Delete("/sessions/{id}", deps.AuthHandler.RevokeSession)

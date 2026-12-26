@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Asraf1270/go-auth-template/internal/auth"
+	"github.com/Asraf1270/go-auth-template/internal/authorization"
 	"github.com/Asraf1270/go-auth-template/internal/config"
 	"github.com/Asraf1270/go-auth-template/internal/database"
 	"github.com/Asraf1270/go-auth-template/internal/security"
@@ -68,9 +69,14 @@ func main() {
 	)
 	authHandler := auth.NewHandler(authService)
 
+	// Authorization module
+	authzRepo := authorization.NewRepository(db.DB)
+
 	router := server.NewRouter(server.Deps{
-		AuthHandler: authHandler,
-		JWT:         jwt,
+		AuthHandler:     authHandler,
+		JWT:             jwt,
+		AuthzRepo:       authzRepo,
+		AuthorizationOn: cfg.Auth.AuthorizationEnabled,
 	})
 	srv := server.New(cfg, router)
 
