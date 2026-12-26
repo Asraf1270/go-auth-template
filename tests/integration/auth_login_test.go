@@ -18,6 +18,7 @@ func TestLogin_Success(t *testing.T) {
 	_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE email = $1`, email)
 	t.Cleanup(func() {
 		_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE email = $1`, email)
+		_, _ = db.ExecContext(ctx, `DELETE FROM login_attempts WHERE identifier = $1`, email)
 	})
 
 	if _, err := svc.Register(ctx, auth.RegisterRequest{
@@ -49,6 +50,7 @@ func TestLogin_WrongPassword(t *testing.T) {
 	_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE email = $1`, email)
 	t.Cleanup(func() {
 		_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE email = $1`, email)
+		_, _ = db.ExecContext(ctx, `DELETE FROM login_attempts WHERE identifier = $1`, email)
 	})
 
 	if _, err := svc.Register(ctx, auth.RegisterRequest{
@@ -77,6 +79,7 @@ func TestRefresh_RotatesAndReuseDetects(t *testing.T) {
 	_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE email = $1`, email)
 	t.Cleanup(func() {
 		_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE email = $1`, email)
+		_, _ = db.ExecContext(ctx, `DELETE FROM login_attempts WHERE identifier = $1`, email)
 	})
 
 	if _, err := svc.Register(ctx, auth.RegisterRequest{
@@ -166,6 +169,7 @@ func TestChangePassword_RevokesSessions(t *testing.T) {
 	_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE email = $1`, email)
 	t.Cleanup(func() {
 		_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE email = $1`, email)
+		_, _ = db.ExecContext(ctx, `DELETE FROM login_attempts WHERE identifier = $1`, email)
 	})
 
 	reg, err := svc.Register(ctx, auth.RegisterRequest{
@@ -227,6 +231,7 @@ func TestSuspendedAccount_CannotLogin(t *testing.T) {
 	_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE email = $1`, email)
 	t.Cleanup(func() {
 		_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE email = $1`, email)
+		_, _ = db.ExecContext(ctx, `DELETE FROM login_attempts WHERE identifier = $1`, email)
 	})
 
 	reg, err := svc.Register(ctx, auth.RegisterRequest{

@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -145,4 +146,9 @@ func IsErr(err, target error) bool {
 		}
 	}
 	return false
+}
+
+func IsValidationError(err error) bool {
+	var ve *auth.ValidationError
+	return errors.As(err, &ve)
 }

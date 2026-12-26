@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 jobs:
-  build:
+  test:
     runs-on: ubuntu-latest
 
     services:
@@ -28,6 +28,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Secret scan
+        run: |
+          if git grep -nE '(JWT_SECRET|DB_PASSWORD|SMTP_PASSWORD)=(?!dev-|$)' -- '.env*' '!.env.example' 2>/dev/null; then
+            echo "Potential secret committed in .env*"
+            exit 1
+          fi
+          echo "No obvious secrets in tracked .env files"
+
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
@@ -44,35 +52,6 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-      - name: Test
-        env:
-          DB_HOST: localhost
-          DB_PORT: "5432"
-          DB_USER: goauth
-          DB_PASSWORD: goauth
-          DB_NAME: go_auth
-          DB_SSLMODE: disable
-        run: go test ./... -count=1
-
-      - name: Race detector
-        env:
-          DB_HOST: localhost
-          DB_PORT: "5432"
-          DB_USER: goauth
-          DB_PASSWORD: goauth
-          DB_NAME: go_auth
-          DB_SSLMODE: disable
-        run: go test -race ./... -count=1
-
-      - name: Build
-        run: go build ./...
-
-      - name: govulncheck
-        run: |
-          go install golang.org/x/vuln/cmd/govulncheck@latest
-          govulncheck ./...
-
-
       - name: Prepare test database
         env:
           PGPASSWORD: goauth
@@ -81,21 +60,33 @@ jobs:
           go install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate@latest
           migrate -path migrations -database "postgres://goauth:goauth@localhost:5432/go_auth_test?sslmode=disable" up
 
-      - name: Test
-        env:
-          DB_HOST: localhost
-          DB_PORT: "5432"
-          DB_USER: goauth
-          DB_PASSWORD: goauth
-          DB_NAME: go_auth
-          DB_SSLMODE: disable
-          TEST_DSN: postgres://goauth:goauth@localhost:5432/go_auth_test?sslmode=disable
-        run: go test ./... -count=1
+      - name: Unit tests
+        run: go test ./internal/... -count=1 -coverprofile=coverage-unit.out
 
-      - name: Secret scan
+      - name: Integration tests
+        env:
+          TEST_DSN: postgres://goauth:goauth@localhost:5432/go_auth_test?sslmode=disable
+        run: go test ./tests/integration/... -count=1 -v -coverprofile=coverage-integration.out
+
+      - name: E2E tests
+        env:
+          TEST_DSN: postgres://goauth:goauth@localhost:5432/go_auth_test?sslmode=disable
+        run: go test ./tests/e2e/... -count=1 -v
+
+      - name: Race detector
+        env:
+          TEST_DSN: postgres://goauth:goauth@localhost:5432/go_auth_test?sslmode=disable
+        run: go test -race ./... -count=1
+
+      - name: Coverage report
         run: |
-          if git grep -nE '(JWT_SECRET|DB_PASSWORD|SMTP_PASSWORD)=(?!dev-|$)' -- '.env*' '!.env.example' 2>/dev/null; then
-            echo "Potential secret committed in .env*"
-            exit 1
-          fi
-          echo "No obvious secrets in tracked .env files"
+          go tool cover -func=coverage-unit.out | tail -1
+          go tool cover -func=coverage-integration.out | tail -1
+
+      - name: Build
+        run: go build ./...
+
+      - name: govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...

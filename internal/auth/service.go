@@ -257,17 +257,12 @@ func (s *Service) Refresh(ctx context.Context, req RefreshRequest, info ClientIn
 		return nil, ErrInvalidToken
 	}
 
-	if sess.RevokedAt != nil {
-		_ = s.sessions.RevokeByFamily(ctx, sess.TokenFamilyID)
-		_ = s.audit.Log(ctx, sess.UserID, security.EventTokenReuse, info.IPAddress, info.UserAgent, map[string]any{
-			"family_id": sess.TokenFamilyID,
-		})
-		return nil, ErrTokenReuse
-	}
 	if time.Now().After(sess.ExpiresAt) {
 		return nil, ErrInvalidToken
 	}
 
+	// Load user and check account status BEFORE treating a revoked session as
+	// reuse — otherwise a suspension (which revokes sessions) looks like reuse.
 	user, err := s.repo.GetByID(ctx, sess.UserID)
 	if err != nil {
 		return nil, err
@@ -277,6 +272,14 @@ func (s *Service) Refresh(ctx context.Context, req RefreshRequest, info ClientIn
 	}
 	if !user.IsAuthenticatable() {
 		return nil, ErrAccountInactive
+	}
+
+	if sess.RevokedAt != nil {
+		_ = s.sessions.RevokeByFamily(ctx, sess.TokenFamilyID)
+		_ = s.audit.Log(ctx, sess.UserID, security.EventTokenReuse, info.IPAddress, info.UserAgent, map[string]any{
+			"family_id": sess.TokenFamilyID,
+		})
+		return nil, ErrTokenReuse
 	}
 
 	role, err := s.repo.GetPrimaryRoleForUser(ctx, user.ID)

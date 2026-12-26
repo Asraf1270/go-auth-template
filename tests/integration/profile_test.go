@@ -146,3 +146,42 @@ func TestProfile_UpdateEmptyRejected(t *testing.T) {
 		t.Fatalf("expected ErrEmptyUpdate, got %v", err)
 	}
 }
+
+func TestProfile_UpdateOnlyFullName(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	svc := newTestService(t, db)
+	profSvc := profile.NewService(profile.NewRepository(db.DB))
+
+	email := uniqueEmail(t.Name())
+	_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE email = $1`, email)
+	t.Cleanup(func() { _, _ = db.ExecContext(ctx, `DELETE FROM users WHERE email = $1`, email) })
+
+	reg, err := svc.Register(ctx, auth.RegisterRequest{
+		Email:    email,
+		Password: "StrongPassword123",
+		Profile:  auth.RegisterProfileRequest{FullName: "Before"},
+	}, auth.ClientInfo{})
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+
+	// First set phone
+	phone := "+8801700000000"
+	if _, err := profSvc.Update(ctx, reg.ID, profile.UpdateProfileRequest{Phone: &phone}); err != nil {
+		t.Fatalf("set phone: %v", err)
+	}
+
+	// Then update only full_name; phone must remain
+	newName := "After"
+	got, err := profSvc.Update(ctx, reg.ID, profile.UpdateProfileRequest{FullName: &newName})
+	if err != nil {
+		t.Fatalf("update name: %v", err)
+	}
+	if got.FullName != "After" {
+		t.Fatalf("full_name = %q", got.FullName)
+	}
+	if got.Phone == nil || *got.Phone != phone {
+		t.Fatalf("phone should stay %q, got %v", phone, got.Phone)
+	}
+}

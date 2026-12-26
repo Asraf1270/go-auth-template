@@ -173,3 +173,110 @@ func TestLogoutAll_RevokesEverything(t *testing.T) {
 		t.Fatalf("expected 0 active sessions after logout-all, got %d", len(list.Sessions))
 	}
 }
+
+func TestRefresh_ExpiredTokenRejected(t *testing.T) {
+	db := newTestDB(t)
+	svc := newTestService(t, db)
+	ctx := context.Background()
+
+	email := uniqueEmail(t.Name())
+	_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE email = $1`, email)
+	t.Cleanup(func() { _, _ = db.ExecContext(ctx, `DELETE FROM users WHERE email = $1`, email) })
+
+	if _, err := svc.Register(ctx, auth.RegisterRequest{
+		Email:    email,
+		Password: "StrongPassword123",
+		Profile:  auth.RegisterProfileRequest{FullName: "Exp"},
+	}, auth.ClientInfo{}); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+
+	login, err := svc.Login(ctx, auth.LoginRequest{
+		Email:    email,
+		Password: "StrongPassword123",
+	}, auth.ClientInfo{})
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+
+	// Force-expire the session row.
+	_, err = db.ExecContext(ctx, `
+		UPDATE auth_sessions SET expires_at = NOW() - INTERVAL '1 hour'
+		WHERE id = $1
+	`, login.SessionID)
+	if err != nil {
+		t.Fatalf("expire session: %v", err)
+	}
+
+	if _, err := svc.Refresh(ctx, auth.RefreshRequest{RefreshToken: login.RefreshToken}, auth.ClientInfo{}); !IsErr(err, auth.ErrInvalidToken) {
+		t.Fatalf("expected ErrInvalidToken for expired session, got %v", err)
+	}
+}
+
+func TestRefresh_InactiveUserRejected(t *testing.T) {
+	db := newTestDB(t)
+	svc := newTestService(t, db)
+	ctx := context.Background()
+
+	email := uniqueEmail(t.Name())
+	_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE email = $1`, email)
+	t.Cleanup(func() { _, _ = db.ExecContext(ctx, `DELETE FROM users WHERE email = $1`, email) })
+
+	reg, err := svc.Register(ctx, auth.RegisterRequest{
+		Email:    email,
+		Password: "StrongPassword123",
+		Profile:  auth.RegisterProfileRequest{FullName: "RefInactive"},
+	}, auth.ClientInfo{})
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+
+	login, err := svc.Login(ctx, auth.LoginRequest{
+		Email:    email,
+		Password: "StrongPassword123",
+	}, auth.ClientInfo{})
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+
+	if err := svc.SuspendAccount(ctx, reg.ID, auth.ClientInfo{}); err != nil {
+		t.Fatalf("suspend: %v", err)
+	}
+
+	if _, err := svc.Refresh(ctx, auth.RefreshRequest{RefreshToken: login.RefreshToken}, auth.ClientInfo{}); !IsErr(err, auth.ErrAccountInactive) {
+		t.Fatalf("expected ErrAccountInactive, got %v", err)
+	}
+}
+
+func TestRevokeSession_AlreadyRevokedIsIdempotent(t *testing.T) {
+	db := newTestDB(t)
+	svc := newTestService(t, db)
+	ctx := context.Background()
+
+	email := uniqueEmail(t.Name())
+	_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE email = $1`, email)
+	t.Cleanup(func() { _, _ = db.ExecContext(ctx, `DELETE FROM users WHERE email = $1`, email) })
+
+	reg, err := svc.Register(ctx, auth.RegisterRequest{
+		Email:    email,
+		Password: "StrongPassword123",
+		Profile:  auth.RegisterProfileRequest{FullName: "Idem"},
+	}, auth.ClientInfo{})
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	login, err := svc.Login(ctx, auth.LoginRequest{
+		Email:    email,
+		Password: "StrongPassword123",
+	}, auth.ClientInfo{})
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+
+	if err := svc.RevokeSession(ctx, reg.ID, login.SessionID, auth.ClientInfo{}); err != nil {
+		t.Fatalf("revoke 1: %v", err)
+	}
+	if err := svc.RevokeSession(ctx, reg.ID, login.SessionID, auth.ClientInfo{}); err != nil {
+		t.Fatalf("revoke 2 (idempotent): %v", err)
+	}
+}
