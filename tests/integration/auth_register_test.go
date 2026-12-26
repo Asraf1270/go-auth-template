@@ -1,0 +1,126 @@
+package integration
+
+import (
+	"context"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/Asraf1270/go-auth-template/internal/auth"
+	"github.com/Asraf1270/go-auth-template/internal/database"
+)
+
+func newTestDB(t *testing.T) *database.DB {
+	t.Helper()
+	dsn := os.Getenv("TEST_DSN")
+	if dsn == "" {
+		t.Skip("TEST_DSN not set; skipping integration test")
+	}
+	db, err := database.Connect(context.Background(), dsn)
+	if err != nil {
+		t.Fatalf("connect test db: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+func uniqueEmail(suffix string) string {
+	return "test-" + strings.ToLower(suffix) + "@example.com"
+}
+
+func TestRegister_Success(t *testing.T) {
+	db := newTestDB(t)
+	repo := auth.NewRepository(db.DB)
+	svc := auth.NewService(repo, "user", 8)
+
+	ctx := context.Background()
+	email := uniqueEmail(t.Name())
+
+	_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE email = $1`, email)
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE email = $1`, email)
+	})
+
+	res, err := svc.Register(ctx, auth.RegisterRequest{
+		Email:    email,
+		Password: "StrongPassword123",
+		Profile:  auth.RegisterProfileRequest{FullName: "Test User"},
+	})
+	if err != nil {
+		t.Fatalf("Register error: %v", err)
+	}
+	if res.ID == 0 {
+		t.Fatal("expected non-zero user id")
+	}
+	if res.Email != email {
+		t.Fatalf("expected email %q, got %q", email, res.Email)
+	}
+	if res.Role != "user" {
+		t.Fatalf("expected role 'user', got %q", res.Role)
+	}
+
+	var isActive bool
+	err = db.QueryRowContext(ctx, `SELECT is_active FROM users WHERE id = $1`, res.ID).Scan(&isActive)
+	if err != nil {
+		t.Fatalf("select is_active: %v", err)
+	}
+	if !isActive {
+		t.Fatal("expected new user to be active")
+	}
+
+	var roleName string
+	err = db.QueryRowContext(ctx, `
+		SELECT r.name FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+		WHERE ur.user_id = $1
+	`, res.ID).Scan(&roleName)
+	if err != nil {
+		t.Fatalf("select role: %v", err)
+	}
+	if roleName != "user" {
+		t.Fatalf("expected role 'user' in DB, got %q", roleName)
+	}
+}
+
+func TestRegister_DuplicateEmail(t *testing.T) {
+	db := newTestDB(t)
+	repo := auth.NewRepository(db.DB)
+	svc := auth.NewService(repo, "user", 8)
+
+	ctx := context.Background()
+	email := uniqueEmail(t.Name())
+	_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE email = $1`, email)
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE email = $1`, email)
+	})
+
+	req := auth.RegisterRequest{
+		Email:    email,
+		Password: "StrongPassword123",
+		Profile:  auth.RegisterProfileRequest{FullName: "Dup User"},
+	}
+	if _, err := svc.Register(ctx, req); err != nil {
+		t.Fatalf("first register failed: %v", err)
+	}
+	_, err := svc.Register(ctx, req)
+	if err == nil {
+		t.Fatal("expected error on duplicate email")
+	}
+	if !IsErr(err, auth.ErrEmailAlreadyExists) {
+		t.Fatalf("expected ErrEmailAlreadyExists, got %v", err)
+	}
+}
+
+func IsErr(err, target error) bool {
+	for err != nil {
+		if err == target {
+			return true
+		}
+		type unwrapper interface{ Unwrap() error }
+		if u, ok := err.(unwrapper); ok {
+			err = u.Unwrap()
+		} else {
+			break
+		}
+	}
+	return false
+}

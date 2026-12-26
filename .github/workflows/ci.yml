@@ -71,3 +71,23 @@ jobs:
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@latest
           govulncheck ./...
+
+
+      - name: Prepare test database
+        env:
+          PGPASSWORD: goauth
+        run: |
+          psql -h localhost -U goauth -d postgres -c "CREATE DATABASE go_auth_test OWNER goauth;"
+          go install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate@latest
+          migrate -path migrations -database "postgres://goauth:goauth@localhost:5432/go_auth_test?sslmode=disable" up
+
+      - name: Test
+        env:
+          DB_HOST: localhost
+          DB_PORT: "5432"
+          DB_USER: goauth
+          DB_PASSWORD: goauth
+          DB_NAME: go_auth
+          DB_SSLMODE: disable
+          TEST_DSN: postgres://goauth:goauth@localhost:5432/go_auth_test?sslmode=disable
+        run: go test ./... -count=1

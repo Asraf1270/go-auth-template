@@ -6,6 +6,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/Asraf1270/go-auth-template/internal/auth"
 	"github.com/Asraf1270/go-auth-template/internal/config"
 	"github.com/Asraf1270/go-auth-template/internal/database"
 	"github.com/Asraf1270/go-auth-template/internal/server"
@@ -30,7 +31,12 @@ func main() {
 		}
 	}()
 
-	router := server.NewRouter()
+	// Wire auth module
+	authRepo := auth.NewRepository(db.DB)
+	authService := auth.NewService(authRepo, cfg.Auth.DefaultRole, cfg.Security.PasswordMinLength)
+	authHandler := auth.NewHandler(authService)
+
+	router := server.NewRouter(authHandler)
 	srv := server.New(cfg, router)
 
 	if err := srv.Start(ctx); err != nil {

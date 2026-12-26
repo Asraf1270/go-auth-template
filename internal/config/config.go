@@ -46,8 +46,8 @@ type TokenConfig struct {
 }
 
 type SecurityConfig struct {
-	PasswordMinLength   int
-	LoginMaxAttempts    int
+	PasswordMinLength    int
+	LoginMaxAttempts     int
 	LoginLockoutDuration time.Duration
 }
 

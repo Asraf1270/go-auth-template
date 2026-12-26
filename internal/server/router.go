@@ -6,11 +6,12 @@ import (
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
 
+	"github.com/Asraf1270/go-auth-template/internal/auth"
 	appmw "github.com/Asraf1270/go-auth-template/internal/middleware"
 )
 
-// NewRouter builds the HTTP router with global middleware and base routes.
-func NewRouter() http.Handler {
+// NewRouter builds the HTTP router. Dependencies are passed in as options.
+func NewRouter(authHandler *auth.Handler) http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(chimw.RequestID)
@@ -26,7 +27,9 @@ func NewRouter() http.Handler {
 	r.Get("/ready", readyHandler)
 
 	r.Route("/api/v1", func(r chi.Router) {
-		_ = r // placeholder for later phases
+		if authHandler != nil {
+			r.Post("/auth/register", authHandler.Register)
+		}
 	})
 
 	return r

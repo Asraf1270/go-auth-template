@@ -7,9 +7,9 @@ import (
 
 // Envelope is the standard API response shape.
 type Envelope struct {
-	Success bool        `json:"success"`
-	Message string      `json:"message"`
-	Data    any         `json:"data,omitempty"`
+	Success bool         `json:"success"`
+	Message string       `json:"message"`
+	Data    any          `json:"data,omitempty"`
 	Errors  []FieldError `json:"errors,omitempty"`
 }
 
