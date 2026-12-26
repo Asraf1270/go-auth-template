@@ -10,11 +10,13 @@ import (
 	"github.com/Asraf1270/go-auth-template/internal/auth"
 	"github.com/Asraf1270/go-auth-template/internal/authorization"
 	appmw "github.com/Asraf1270/go-auth-template/internal/middleware"
+	"github.com/Asraf1270/go-auth-template/internal/profile"
 	"github.com/Asraf1270/go-auth-template/internal/security"
 )
 
 type Deps struct {
 	AuthHandler     *auth.Handler
+	ProfileHandler  *profile.Handler
 	JWT             *security.JWTManager
 	AuthzRepo       *authorization.Repository
 	AuthorizationOn bool
@@ -35,8 +37,6 @@ func NewRouter(deps Deps) http.Handler {
 	r.Get("/health", healthHandler)
 	r.Get("/ready", readyHandler)
 
-	// Provide a principal fetcher; falls back to JWT-only roles when the
-	// authorization module is disabled.
 	var fetchRoles func(context.Context, int64) ([]string, error)
 	if deps.AuthorizationOn && deps.AuthzRepo != nil {
 		fetchRoles = deps.AuthzRepo.RolesForUser
@@ -61,6 +61,14 @@ func NewRouter(deps Deps) http.Handler {
 				r.Get("/sessions", deps.AuthHandler.ListSessions)
 				r.Delete("/sessions/{id}", deps.AuthHandler.RevokeSession)
 			})
+		})
+
+		// Profile endpoints
+		r.Route("/profile", func(r chi.Router) {
+			r.Use(appmw.Authenticate(deps.JWT))
+			r.Use(appmw.WithPrincipal(fetchRoles))
+			r.Get("/", deps.ProfileHandler.Get)
+			r.Patch("/", deps.ProfileHandler.Update)
 		})
 	})
 
