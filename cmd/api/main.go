@@ -9,7 +9,9 @@ import (
 	"github.com/Asraf1270/go-auth-template/internal/auth"
 	"github.com/Asraf1270/go-auth-template/internal/config"
 	"github.com/Asraf1270/go-auth-template/internal/database"
+	"github.com/Asraf1270/go-auth-template/internal/security"
 	"github.com/Asraf1270/go-auth-template/internal/server"
+	"github.com/Asraf1270/go-auth-template/internal/session"
 )
 
 func main() {
@@ -31,12 +33,31 @@ func main() {
 		}
 	}()
 
-	// Wire auth module
+	jwt := security.NewJWTManager(
+		cfg.Tokens.JWTSecret,
+		cfg.Tokens.JWTIssuer,
+		cfg.Tokens.JWTAudience,
+		cfg.Tokens.AccessTokenTTL,
+	)
+
 	authRepo := auth.NewRepository(db.DB)
-	authService := auth.NewService(authRepo, cfg.Auth.DefaultRole, cfg.Security.PasswordMinLength)
+	sessionRepo := session.NewRepository(db.DB)
+
+	authService := auth.NewService(
+		authRepo,
+		sessionRepo,
+		jwt,
+		cfg.Auth.DefaultRole,
+		cfg.Security.PasswordMinLength,
+		cfg.Tokens.AccessTokenTTL,
+		cfg.Tokens.RefreshTokenTTL,
+	)
 	authHandler := auth.NewHandler(authService)
 
-	router := server.NewRouter(authHandler)
+	router := server.NewRouter(server.Deps{
+		AuthHandler: authHandler,
+		JWT:         jwt,
+	})
 	srv := server.New(cfg, router)
 
 	if err := srv.Start(ctx); err != nil {

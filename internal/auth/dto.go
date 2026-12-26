@@ -1,5 +1,7 @@
 package auth
 
+import "time"
+
 // RegisterRequest is the payload for POST /api/v1/auth/register.
 type RegisterRequest struct {
 	Email    string                 `json:"email" validate:"required,email,max=254"`
@@ -18,4 +20,30 @@ type RegisterResponse struct {
 	Email   string  `json:"email"`
 	Role    string  `json:"role"`
 	Profile Profile `json:"profile"`
+}
+
+// LoginRequest is the payload for POST /api/v1/auth/login.
+type LoginRequest struct {
+	Email    string `json:"email" validate:"required,email"`
+	Password string `json:"password" validate:"required"`
+}
+
+// TokenResponse is returned on login and refresh.
+type TokenResponse struct {
+	TokenType       string    `json:"token_type"`
+	AccessToken     string    `json:"access_token"`
+	AccessTokenExp  time.Time `json:"access_token_expires_at"`
+	RefreshToken    string    `json:"refresh_token"`
+	RefreshTokenExp time.Time `json:"refresh_token_expires_at"`
+	SessionID       string    `json:"session_id"`
+}
+
+// RefreshRequest is the payload for POST /api/v1/auth/refresh.
+type RefreshRequest struct {
+	RefreshToken string `json:"refresh_token" validate:"required"`
+}
+
+// LogoutRequest is the payload for POST /api/v1/auth/logout.
+type LogoutRequest struct {
+	RefreshToken string `json:"refresh_token" validate:"required"`
 }

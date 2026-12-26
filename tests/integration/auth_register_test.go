@@ -5,9 +5,12 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Asraf1270/go-auth-template/internal/auth"
 	"github.com/Asraf1270/go-auth-template/internal/database"
+	"github.com/Asraf1270/go-auth-template/internal/security"
+	"github.com/Asraf1270/go-auth-template/internal/session"
 )
 
 func newTestDB(t *testing.T) *database.DB {
@@ -28,10 +31,22 @@ func uniqueEmail(suffix string) string {
 	return "test-" + strings.ToLower(suffix) + "@example.com"
 }
 
+func newTestService(t *testing.T, db *database.DB) *auth.Service {
+	t.Helper()
+	jwt := security.NewJWTManager(
+		"test-secret-that-is-long-enough-1234",
+		"test-iss",
+		"test-aud",
+		5*time.Minute,
+	)
+	authRepo := auth.NewRepository(db.DB)
+	sessRepo := session.NewRepository(db.DB)
+	return auth.NewService(authRepo, sessRepo, jwt, "user", 8, 5*time.Minute, 24*time.Hour)
+}
+
 func TestRegister_Success(t *testing.T) {
 	db := newTestDB(t)
-	repo := auth.NewRepository(db.DB)
-	svc := auth.NewService(repo, "user", 8)
+	svc := newTestService(t, db)
 
 	ctx := context.Background()
 	email := uniqueEmail(t.Name())
@@ -83,8 +98,7 @@ func TestRegister_Success(t *testing.T) {
 
 func TestRegister_DuplicateEmail(t *testing.T) {
 	db := newTestDB(t)
-	repo := auth.NewRepository(db.DB)
-	svc := auth.NewService(repo, "user", 8)
+	svc := newTestService(t, db)
 
 	ctx := context.Background()
 	email := uniqueEmail(t.Name())

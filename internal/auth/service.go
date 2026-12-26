@@ -6,60 +6,68 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/go-playground/validator/v10"
+	"github.com/google/uuid"
 
 	"github.com/Asraf1270/go-auth-template/internal/security"
+	"github.com/Asraf1270/go-auth-template/internal/session"
 )
 
-// (Your IDE import path must match go.mod's module line.)
-
-// Service implements registration and (later) login.
 type Service struct {
 	repo        *Repository
+	sessions    *session.Repository
+	jwt         *security.JWTManager
 	defaultRole string
 	passwordMin int
+	accessTTL   time.Duration
+	refreshTTL  time.Duration
 	validate    *validator.Validate
 }
 
-func NewService(repo *Repository, defaultRole string, passwordMin int) *Service {
+func NewService(
+	repo *Repository,
+	sessions *session.Repository,
+	jwt *security.JWTManager,
+	defaultRole string,
+	passwordMin int,
+	accessTTL, refreshTTL time.Duration,
+) *Service {
 	return &Service{
 		repo:        repo,
+		sessions:    sessions,
+		jwt:         jwt,
 		defaultRole: defaultRole,
 		passwordMin: passwordMin,
+		accessTTL:   accessTTL,
+		refreshTTL:  refreshTTL,
 		validate:    validator.New(),
 	}
 }
 
-// RegisterInput is the validated, normalized input to Service.Register.
+// --- Register (unchanged behavior) ---
+
 type RegisterInput struct {
 	Email    string
 	Password string
 	Profile  RegisterProfileRequest
 }
 
-// Register creates a user, profile, and default role assignment atomically.
 func (s *Service) Register(ctx context.Context, req RegisterRequest) (*RegisterResponse, error) {
-	// 1. Validate request shape
 	if err := s.validate.Struct(req); err != nil {
 		return nil, &ValidationError{Err: err}
 	}
 
-	// 2. Normalize email
 	email := normalizeEmail(req.Email)
 	if !looksLikeEmail(email) {
 		return nil, ErrInvalidEmail
 	}
 
-	// 3. Password requirements (beyond struct tag min)
-	if len(req.Password) < s.passwordMin {
-		return nil, ErrWeakPassword
-	}
-	if len(req.Password) > 128 {
+	if len(req.Password) < s.passwordMin || len(req.Password) > 128 {
 		return nil, ErrWeakPassword
 	}
 
-	// 4. Check duplicate email (fast-path; DB constraint is authoritative)
 	exists, err := s.repo.EmailExists(ctx, email)
 	if err != nil {
 		return nil, err
@@ -68,25 +76,21 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*RegisterR
 		return nil, ErrEmailAlreadyExists
 	}
 
-	// 5. Hash password
 	hash, err := security.HashPassword(req.Password, security.DefaultArgon2Params)
 	if err != nil {
 		return nil, fmt.Errorf("hash password: %w", err)
 	}
 
-	// 6. Resolve default role id
 	roleID, err := s.repo.GetRoleIDByName(ctx, s.defaultRole)
 	if err != nil {
 		return nil, fmt.Errorf("resolve default role: %w", err)
 	}
 
-	// 7. Atomic create (user + profile + user_roles)
 	userID, err := s.repo.CreateUserWithProfile(ctx, email, hash, req.Profile, roleID)
 	if err != nil {
 		return nil, err
 	}
 
-	// 8. Build response
 	return &RegisterResponse{
 		ID:    userID,
 		Email: email,
@@ -100,7 +104,182 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*RegisterR
 	}, nil
 }
 
-// GetMe returns the authenticated user's profile aggregate.
+// --- Login ---
+
+// ClientInfo carries request metadata captured from the HTTP layer.
+type ClientInfo struct {
+	DeviceName *string
+	IPAddress  *string
+	UserAgent  *string
+}
+
+func (s *Service) Login(ctx context.Context, req LoginRequest, info ClientInfo) (*TokenResponse, error) {
+	if err := s.validate.Struct(req); err != nil {
+		return nil, &ValidationError{Err: err}
+	}
+
+	email := normalizeEmail(req.Email)
+
+	// 1. Look up user
+	user, err := s.repo.GetByEmail(ctx, email)
+	if err != nil {
+		return nil, err
+	}
+	if user == nil {
+		// Do not reveal whether the email exists.
+		return nil, ErrInvalidCredentials
+	}
+
+	// 2. Account status
+	if !user.IsActive {
+		return nil, ErrAccountInactive
+	}
+
+	// 3. Verify password
+	ok, err := security.VerifyPassword(req.Password, user.PasswordHash)
+	if err != nil {
+		return nil, ErrInvalidCredentials
+	}
+	if !ok {
+		return nil, ErrInvalidCredentials
+	}
+
+	// 4. Resolve primary role
+	role, err := s.repo.GetPrimaryRoleForUser(ctx, user.ID)
+	if err != nil {
+		return nil, err
+	}
+	if role == "" {
+		role = s.defaultRole
+	}
+
+	// 5. Access token
+	accessToken, accessExp, err := s.jwt.Generate(user.ID, user.Email, role)
+	if err != nil {
+		return nil, err
+	}
+
+	// 6. Refresh token + session (new family)
+	rawRefresh, refreshHash, err := security.GenerateRefreshToken()
+	if err != nil {
+		return nil, err
+	}
+	familyID := uuid.NewString()
+	refreshExp := time.Now().UTC().Add(s.refreshTTL)
+
+	sessionID, err := s.sessions.Create(
+		ctx, user.ID, refreshHash, familyID,
+		info.DeviceName, info.IPAddress, info.UserAgent,
+		refreshExp,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return &TokenResponse{
+		TokenType:       "Bearer",
+		AccessToken:     accessToken,
+		AccessTokenExp:  accessExp,
+		RefreshToken:    rawRefresh,
+		RefreshTokenExp: refreshExp,
+		SessionID:       sessionID,
+	}, nil
+}
+
+// --- Refresh ---
+
+func (s *Service) Refresh(ctx context.Context, req RefreshRequest, info ClientInfo) (*TokenResponse, error) {
+	if err := s.validate.Struct(req); err != nil {
+		return nil, &ValidationError{Err: err}
+	}
+
+	hash := security.HashRefreshToken(req.RefreshToken)
+	sess, err := s.sessions.GetByRefreshTokenHash(ctx, hash)
+	if err != nil {
+		return nil, err
+	}
+	if sess == nil {
+		return nil, ErrInvalidToken
+	}
+
+	// Reuse detection: a revoked token presented again → revoke the whole family.
+	if sess.RevokedAt != nil {
+		_ = s.sessions.RevokeByFamily(ctx, sess.TokenFamilyID)
+		return nil, ErrTokenReuse
+	}
+	if time.Now().After(sess.ExpiresAt) {
+		return nil, ErrInvalidToken
+	}
+
+	user, err := s.repo.GetByID(ctx, sess.UserID)
+	if err != nil {
+		return nil, err
+	}
+	if user == nil {
+		return nil, ErrInvalidToken
+	}
+	if !user.IsActive {
+		return nil, ErrAccountInactive
+	}
+
+	role, err := s.repo.GetPrimaryRoleForUser(ctx, user.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	accessToken, accessExp, err := s.jwt.Generate(user.ID, user.Email, role)
+	if err != nil {
+		return nil, err
+	}
+
+	// Rotate: revoke old, insert new in the same family.
+	rawRefresh, refreshHash, err := security.GenerateRefreshToken()
+	if err != nil {
+		return nil, err
+	}
+	refreshExp := time.Now().UTC().Add(s.refreshTTL)
+
+	newID, err := s.sessions.Rotate(
+		ctx, sess.ID, sess.UserID,
+		refreshHash, sess.TokenFamilyID,
+		info.DeviceName, info.IPAddress, info.UserAgent,
+		refreshExp,
+	)
+	if err != nil {
+		return nil, err
+	}
+	_ = s.sessions.TouchLastUsed(ctx, newID)
+
+	return &TokenResponse{
+		TokenType:       "Bearer",
+		AccessToken:     accessToken,
+		AccessTokenExp:  accessExp,
+		RefreshToken:    rawRefresh,
+		RefreshTokenExp: refreshExp,
+		SessionID:       newID,
+	}, nil
+}
+
+// --- Logout ---
+
+func (s *Service) Logout(ctx context.Context, req LogoutRequest) error {
+	if err := s.validate.Struct(req); err != nil {
+		return &ValidationError{Err: err}
+	}
+	hash := security.HashRefreshToken(req.RefreshToken)
+	sess, err := s.sessions.GetByRefreshTokenHash(ctx, hash)
+	if err != nil {
+		return err
+	}
+	if sess == nil {
+		// Idempotent: nothing to revoke.
+		return nil
+	}
+	return s.sessions.Revoke(ctx, sess.ID)
+}
+
+// --- Me ---
+
 func (s *Service) GetMe(ctx context.Context, userID int64) (*UserWithProfile, error) {
 	user, err := s.repo.GetByID(ctx, userID)
 	if err != nil {
@@ -131,7 +310,8 @@ func (s *Service) GetMe(ctx context.Context, userID int64) (*UserWithProfile, er
 	}, nil
 }
 
-// ValidationError wraps validator errors for uniform handling in the handler.
+// --- helpers ---
+
 type ValidationError struct {
 	Err error
 }
@@ -149,7 +329,6 @@ func looksLikeEmail(s string) bool {
 	return emailRegex.MatchString(s)
 }
 
-// IsNotFound is a small helper for callers.
 func IsNotFound(err error) bool {
 	return errors.Is(err, ErrEmailAlreadyExists)
 }

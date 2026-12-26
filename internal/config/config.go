@@ -43,6 +43,9 @@ type AuthConfig struct {
 type TokenConfig struct {
 	AccessTokenTTL  time.Duration
 	RefreshTokenTTL time.Duration
+	JWTSecret       string
+	JWTIssuer       string
+	JWTAudience     string
 }
 
 type SecurityConfig struct {
@@ -87,6 +90,9 @@ func Load() (*Config, error) {
 		Tokens: TokenConfig{
 			AccessTokenTTL:  getEnvDuration("ACCESS_TOKEN_TTL", 15*time.Minute),
 			RefreshTokenTTL: getEnvDuration("REFRESH_TOKEN_TTL", 720*time.Hour),
+			JWTSecret:       getEnv("JWT_SECRET", "dev-insecure-secret-change-me"),
+			JWTIssuer:       getEnv("JWT_ISSUER", "go-auth-template"),
+			JWTAudience:     getEnv("JWT_AUDIENCE", "go-auth-template-clients"),
 		},
 		Security: SecurityConfig{
 			PasswordMinLength:    getEnvInt("PASSWORD_MIN_LENGTH", 8),
@@ -128,6 +134,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Auth.DefaultRole == "" {
 		return fmt.Errorf("AUTH_DEFAULT_ROLE is required")
+	}
+	if c.Tokens.JWTAudience == "" {
+		return fmt.Errorf("JWT_AUDIENCE is required")
 	}
 	return nil
 }

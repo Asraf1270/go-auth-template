@@ -8,10 +8,15 @@ import (
 
 	"github.com/Asraf1270/go-auth-template/internal/auth"
 	appmw "github.com/Asraf1270/go-auth-template/internal/middleware"
+	"github.com/Asraf1270/go-auth-template/internal/security"
 )
 
-// NewRouter builds the HTTP router. Dependencies are passed in as options.
-func NewRouter(authHandler *auth.Handler) http.Handler {
+type Deps struct {
+	AuthHandler *auth.Handler
+	JWT         *security.JWTManager
+}
+
+func NewRouter(deps Deps) http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(chimw.RequestID)
@@ -27,9 +32,17 @@ func NewRouter(authHandler *auth.Handler) http.Handler {
 	r.Get("/ready", readyHandler)
 
 	r.Route("/api/v1", func(r chi.Router) {
-		if authHandler != nil {
-			r.Post("/auth/register", authHandler.Register)
-		}
+		r.Route("/auth", func(r chi.Router) {
+			r.Post("/register", deps.AuthHandler.Register)
+			r.Post("/login", deps.AuthHandler.Login)
+			r.Post("/refresh", deps.AuthHandler.Refresh)
+			r.Post("/logout", deps.AuthHandler.Logout)
+
+			r.Group(func(r chi.Router) {
+				r.Use(appmw.Authenticate(deps.JWT))
+				r.Get("/me", deps.AuthHandler.Me)
+			})
+		})
 	})
 
 	return r
