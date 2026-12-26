@@ -10,9 +10,10 @@ import (
 
 // Claims represents the custom claims embedded in an access token.
 type Claims struct {
-	UserID int64  `json:"uid"`
-	Email  string `json:"email"`
-	Role   string `json:"role"`
+	UserID    int64  `json:"uid"`
+	Email     string `json:"email"`
+	Role      string `json:"role"`
+	SessionID string `json:"sid,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -39,14 +40,15 @@ var (
 )
 
 // Generate issues a signed HS256 access token for the given user.
-func (m *JWTManager) Generate(userID int64, email, role string) (string, time.Time, error) {
+func (m *JWTManager) Generate(userID int64, email, role, sessionID string) (string, time.Time, error) {
 	now := time.Now().UTC()
 	exp := now.Add(m.ttl)
 
 	claims := Claims{
-		UserID: userID,
-		Email:  email,
-		Role:   role,
+		UserID:    userID,
+		Email:     email,
+		Role:      role,
+		SessionID: sessionID,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    m.issuer,
 			Audience:  jwt.ClaimStrings{m.audience},

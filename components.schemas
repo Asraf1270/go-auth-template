@@ -1,0 +1,22 @@
+    Session:
+      type: object
+      properties:
+        id: { type: string }
+        device_name: { type: string, nullable: true }
+        ip_address: { type: string, nullable: true }
+        user_agent: { type: string, nullable: true }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time }
+        current: { type: boolean }
+    SessionsListEnvelope:
+      type: object
+      properties:
+        success: { type: boolean }
+        message: { type: string }
+        data:
+          type: object
+          properties:
+            sessions:
+              type: array
+              items: { $ref: '#/components/schemas/Session' }

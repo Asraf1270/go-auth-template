@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/go-playground/validator/v10"
 
 	appmw "github.com/Asraf1270/go-auth-template/internal/middleware"
@@ -114,6 +115,62 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response.OK(w, "Password changed. Please sign in again.", nil)
+}
+
+// LogoutAll handles POST /api/v1/auth/logout-all.
+func (h *Handler) LogoutAll(w http.ResponseWriter, r *http.Request) {
+	claims, ok := appmw.ClaimsFromContext(r.Context())
+	if !ok {
+		response.Error(w, http.StatusUnauthorized, "Unauthorized.")
+		return
+	}
+	if err := h.service.LogoutAll(r.Context(), claims.UserID, clientInfo(r)); err != nil {
+		log.Printf("logout-all error: %v", err)
+		response.Error(w, http.StatusInternalServerError, "Internal server error.")
+		return
+	}
+	response.OK(w, "All sessions revoked.", nil)
+}
+
+// ListSessions handles GET /api/v1/auth/sessions.
+func (h *Handler) ListSessions(w http.ResponseWriter, r *http.Request) {
+	claims, ok := appmw.ClaimsFromContext(r.Context())
+	if !ok {
+		response.Error(w, http.StatusUnauthorized, "Unauthorized.")
+		return
+	}
+	list, err := h.service.ListSessions(r.Context(), claims.UserID, claims.SessionID)
+	if err != nil {
+		log.Printf("list sessions error: %v", err)
+		response.Error(w, http.StatusInternalServerError, "Internal server error.")
+		return
+	}
+	response.OK(w, "OK.", list)
+}
+
+// RevokeSession handles DELETE /api/v1/auth/sessions/{id}.
+func (h *Handler) RevokeSession(w http.ResponseWriter, r *http.Request) {
+	claims, ok := appmw.ClaimsFromContext(r.Context())
+	if !ok {
+		response.Error(w, http.StatusUnauthorized, "Unauthorized.")
+		return
+	}
+	sessionID := chi.URLParam(r, "id")
+	if sessionID == "" {
+		response.Error(w, http.StatusBadRequest, "Missing session id.")
+		return
+	}
+	if err := h.service.RevokeSession(r.Context(), claims.UserID, sessionID, clientInfo(r)); err != nil {
+		switch {
+		case errors.Is(err, ErrSessionNotFound):
+			response.Error(w, http.StatusNotFound, "Session not found.")
+		default:
+			log.Printf("revoke session error: %v", err)
+			response.Error(w, http.StatusInternalServerError, "Internal server error.")
+		}
+		return
+	}
+	response.OK(w, "Session revoked.", nil)
 }
 
 // --- helpers ---

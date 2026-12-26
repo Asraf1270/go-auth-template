@@ -12,13 +12,13 @@ paths:
     get:
       summary: Liveness check
       responses:
-        '200':
+        "200":
           description: OK
   /ready:
     get:
       summary: Readiness check
       responses:
-        '200':
+        "200":
           description: Ready
   /api/v1/auth/register:
     post:
@@ -28,21 +28,21 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/RegisterRequest'
+              $ref: "#/components/schemas/RegisterRequest"
       responses:
-        '201':
+        "201":
           description: Created
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/RegisterResponseEnvelope'
-        '400':
+                $ref: "#/components/schemas/RegisterResponseEnvelope"
+        "400":
           description: Bad request
-        '409':
+        "409":
           description: Email already registered
-        '422':
+        "422":
           description: Validation failed
-        '500':
+        "500":
           description: Internal server error
 
 components:
@@ -90,8 +90,7 @@ components:
                   type: string
                 extra:
                   type: object
-  
-  
+
     /api/v1/auth/change-password:
       post:
         summary: Change password (revokes all sessions)
@@ -101,9 +100,46 @@ components:
           required: true
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ChangePasswordRequest' }
+              schema: { $ref: "#/components/schemas/ChangePasswordRequest" }
         responses:
-          '200': { description: Password changed }
-          '401': { description: Current password incorrect }
-          '403': { description: Account inactive }
-          '422': { description: Validation failed }
+          "200": { description: Password changed }
+          "401": { description: Current password incorrect }
+          "403": { description: Account inactive }
+          "422": { description: Validation failed }
+
+    /api/v1/auth/logout-all:
+      post:
+        summary: Revoke all sessions
+        security:
+          - bearerAuth: []
+        responses:
+          "200": { description: All sessions revoked }
+          "401": { description: Unauthorized }
+
+      /api/v1/auth/sessions:
+        get:
+          summary: List active sessions
+          security:
+            - bearerAuth: []
+          responses:
+            "200":
+              description: OK
+              content:
+                application/json:
+                  schema: { $ref: "#/components/schemas/SessionsListEnvelope" }
+            "401": { description: Unauthorized }
+
+      /api/v1/auth/sessions/{id}:
+        delete:
+          summary: Revoke one session
+          security:
+            - bearerAuth: []
+          parameters:
+            - in: path
+              name: id
+              required: true
+              schema: { type: string }
+          responses:
+            "200": { description: Session revoked }
+            "401": { description: Unauthorized }
+            "404": { description: Session not found }

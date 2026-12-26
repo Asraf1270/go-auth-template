@@ -204,13 +204,7 @@ func (s *Service) Login(ctx context.Context, req LoginRequest, info ClientInfo) 
 		role = s.defaultRole
 	}
 
-	// 8. Access token
-	accessToken, accessExp, err := s.jwt.Generate(user.ID, user.Email, role)
-	if err != nil {
-		return nil, err
-	}
-
-	// 9. Session + refresh token
+	// 8. Session + refresh token (create session first so we can embed its id in the JWT)
 	rawRefresh, refreshHash, err := security.GenerateRefreshToken()
 	if err != nil {
 		return nil, err
@@ -223,6 +217,12 @@ func (s *Service) Login(ctx context.Context, req LoginRequest, info ClientInfo) 
 		info.DeviceName, info.IPAddress, info.UserAgent,
 		refreshExp,
 	)
+	if err != nil {
+		return nil, err
+	}
+
+	// 9. Access token (with session id embedded)
+	accessToken, accessExp, err := s.jwt.Generate(user.ID, user.Email, role, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -284,11 +284,6 @@ func (s *Service) Refresh(ctx context.Context, req RefreshRequest, info ClientIn
 		return nil, err
 	}
 
-	accessToken, accessExp, err := s.jwt.Generate(user.ID, user.Email, role)
-	if err != nil {
-		return nil, err
-	}
-
 	rawRefresh, refreshHash, err := security.GenerateRefreshToken()
 	if err != nil {
 		return nil, err
@@ -305,6 +300,11 @@ func (s *Service) Refresh(ctx context.Context, req RefreshRequest, info ClientIn
 		return nil, err
 	}
 	_ = s.sessions.TouchLastUsed(ctx, newID)
+
+	accessToken, accessExp, err := s.jwt.Generate(user.ID, user.Email, role, newID)
+	if err != nil {
+		return nil, err
+	}
 
 	return &TokenResponse{
 		TokenType:       "Bearer",
@@ -455,6 +455,69 @@ func (s *Service) ActivateAccount(ctx context.Context, userID int64, info Client
 		return err
 	}
 	_ = s.audit.Log(ctx, userID, security.EventAccountActivate, info.IPAddress, info.UserAgent, nil)
+	return nil
+}
+
+// --- Session management ---
+
+// ListSessions returns the caller's active sessions.
+// "current" is true for the session whose ID matches the access token's claim,
+// if provided.
+func (s *Service) ListSessions(ctx context.Context, userID int64, currentSessionID string) (*SessionsListResponse, error) {
+	rows, err := s.sessions.ListActiveByUser(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]SessionResponse, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, SessionResponse{
+			ID:         r.ID,
+			DeviceName: r.DeviceName,
+			IPAddress:  r.IPAddress,
+			UserAgent:  r.UserAgent,
+			ExpiresAt:  r.ExpiresAt,
+			CreatedAt:  r.CreatedAt,
+			LastUsedAt: r.LastUsedAt,
+			Current:    r.ID == currentSessionID,
+		})
+	}
+	return &SessionsListResponse{Sessions: out}, nil
+}
+
+// RevokeSession revokes a single session belonging to userID.
+// Returns ErrSessionNotFound when the session doesn't exist or belongs to
+// another user (ownership enforcement).
+func (s *Service) RevokeSession(ctx context.Context, userID int64, sessionID string, info ClientInfo) error {
+	sess, err := s.sessions.GetByID(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if sess == nil || sess.UserID != userID {
+		// Do not reveal whether the id exists for another user.
+		return ErrSessionNotFound
+	}
+	if sess.RevokedAt != nil {
+		// Already revoked — idempotent success.
+		return nil
+	}
+	if err := s.sessions.Revoke(ctx, sess.ID); err != nil {
+		return err
+	}
+	_ = s.audit.Log(ctx, userID, security.EventSessionRevoked, info.IPAddress, info.UserAgent, map[string]any{
+		"session_id": sess.ID,
+	})
+	return nil
+}
+
+// LogoutAll revokes every active session for the caller.
+func (s *Service) LogoutAll(ctx context.Context, userID int64, info ClientInfo) error {
+	if err := s.sessions.RevokeAllForUser(ctx, userID); err != nil {
+		return err
+	}
+	_ = s.audit.Log(ctx, userID, security.EventLogout, info.IPAddress, info.UserAgent, map[string]any{
+		"scope": "all",
+	})
 	return nil
 }
 

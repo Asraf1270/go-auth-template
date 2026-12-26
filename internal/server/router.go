@@ -40,8 +40,13 @@ func NewRouter(deps Deps) http.Handler {
 
 			r.Group(func(r chi.Router) {
 				r.Use(appmw.Authenticate(deps.JWT))
+
 				r.Get("/me", deps.AuthHandler.Me)
 				r.Post("/change-password", deps.AuthHandler.ChangePassword)
+
+				r.Post("/logout-all", deps.AuthHandler.LogoutAll)
+				r.Get("/sessions", deps.AuthHandler.ListSessions)
+				r.Delete("/sessions/{id}", deps.AuthHandler.RevokeSession)
 			})
 		})
 	})
