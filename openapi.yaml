@@ -26,6 +26,8 @@ tags:
   - name: Account Security
   - name: Session Management
   - name: Profile Management
+  - name: RBAC
+  - name: TOTP
 
 paths:
   /health:
@@ -38,7 +40,8 @@ paths:
           description: Alive
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/SimpleEnvelope' }
+              schema:
+                $ref: '#/components/schemas/SimpleEnvelope'
         '500':
           description: Should never happen (handler has no failure path)
 
@@ -52,7 +55,8 @@ paths:
           description: Ready
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/SimpleEnvelope' }
+              schema:
+                $ref: '#/components/schemas/SimpleEnvelope'
 
   /api/v1/auth/register:
     post:
@@ -66,38 +70,45 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/RegisterRequest' }
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
       responses:
         '201':
           description: Created
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/RegisterResponseEnvelope' }
+              schema:
+                $ref: '#/components/schemas/RegisterResponseEnvelope'
         '400':
           description: Malformed JSON or unknown field
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '409':
           description: Email already registered
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '422':
           description: Validation failed
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ValidationErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ValidationErrorEnvelope'
         '429':
           description: Rate limited (5/min per IP per path)
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '500':
           description: Internal server error
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
 
   /api/v1/auth/login:
     post:
@@ -115,47 +126,56 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/LoginRequest' }
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
       responses:
         '200':
           description: Tokens issued
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/TokenResponseEnvelope' }
+              schema:
+                $ref: '#/components/schemas/TokenResponseEnvelope'
         '400':
           description: Malformed JSON or unknown field
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '401':
           description: Invalid credentials
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '403':
           description: Account is not active
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '422':
           description: Validation failed
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ValidationErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ValidationErrorEnvelope'
         '429':
           description: Too many attempts (identifier throttle or IP rate limit)
           headers:
             Retry-After:
-              schema: { type: integer }
+              schema:
+                type: integer
               description: Seconds until the caller may retry
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '500':
           description: Internal server error
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
 
   /api/v1/auth/refresh:
     post:
@@ -171,33 +191,39 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/RefreshRequest' }
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
       responses:
         '200':
           description: New tokens issued
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/TokenResponseEnvelope' }
+              schema:
+                $ref: '#/components/schemas/TokenResponseEnvelope'
         '400':
           description: Malformed JSON
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '401':
           description: Invalid, expired, or reused refresh token
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '403':
           description: Account inactive
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '429':
           description: Rate limited (30/min per IP per path)
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
 
   /api/v1/auth/logout:
     post:
@@ -210,23 +236,27 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/RefreshRequest' }
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
       responses:
         '200':
           description: Logged out
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/SimpleEnvelope' }
+              schema:
+                $ref: '#/components/schemas/SimpleEnvelope'
         '400':
           description: Malformed JSON
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '422':
           description: Validation failed
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ValidationErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ValidationErrorEnvelope'
 
   /api/v1/auth/logout-all:
     post:
@@ -239,12 +269,14 @@ paths:
           description: All sessions revoked
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/SimpleEnvelope' }
+              schema:
+                $ref: '#/components/schemas/SimpleEnvelope'
         '401':
           description: Unauthorized
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
 
   /api/v1/auth/me:
     get:
@@ -257,17 +289,20 @@ paths:
           description: User profile
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/MeResponseEnvelope' }
+              schema:
+                $ref: '#/components/schemas/MeResponseEnvelope'
         '401':
           description: Unauthorized
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '404':
           description: User not found
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
 
   /api/v1/auth/change-password:
     post:
@@ -282,38 +317,45 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/ChangePasswordRequest' }
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
       responses:
         '200':
           description: Password changed
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/SimpleEnvelope' }
+              schema:
+                $ref: '#/components/schemas/SimpleEnvelope'
         '400':
           description: Malformed JSON
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '401':
           description: Current password incorrect, or missing/invalid access token
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '403':
           description: Account not active
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '404':
           description: User not found
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '422':
           description: Validation failed, weak new password, or unchanged
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ValidationErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ValidationErrorEnvelope'
 
   /api/v1/auth/sessions:
     get:
@@ -330,12 +372,14 @@ paths:
           description: OK
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/SessionsListEnvelope' }
+              schema:
+                $ref: '#/components/schemas/SessionsListEnvelope'
         '401':
           description: Unauthorized
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
 
   /api/v1/auth/sessions/{id}:
     delete:
@@ -351,28 +395,34 @@ paths:
         - in: path
           name: id
           required: true
-          schema: { type: string, format: uuid }
+          schema:
+            type: string
+            format: uuid
       responses:
         '200':
           description: Session revoked
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/SimpleEnvelope' }
+              schema:
+                $ref: '#/components/schemas/SimpleEnvelope'
         '400':
           description: Missing session id
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '401':
           description: Unauthorized
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '404':
           description: Session not found or belongs to another user
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
 
   /api/v1/profile:
     get:
@@ -385,17 +435,20 @@ paths:
           description: Profile
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ProfileEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ProfileEnvelope'
         '401':
           description: Unauthorized
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '404':
           description: Profile not found
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
     patch:
       tags: [Profile Management]
       summary: Partial update to the caller's profile
@@ -408,33 +461,404 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/UpdateProfileRequest' }
+            schema:
+              $ref: '#/components/schemas/UpdateProfileRequest'
       responses:
         '200':
           description: Updated profile
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ProfileEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ProfileEnvelope'
         '400':
           description: Malformed JSON or unknown field
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '401':
           description: Unauthorized
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '404':
           description: Profile not found
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '422':
           description: Validation failed or empty update
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ValidationErrorEnvelope' }
+              schema:
+                $ref: '#/components/schemas/ValidationErrorEnvelope'
+
+  /api/v1/rbac/permissions:
+    get:
+      tags: [RBAC]
+      summary: List all permissions
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PermissionsListEnvelope'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+    post:
+      tags: [RBAC]
+      summary: Create a permission (requires manage_rbac)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePermissionRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PermissionEnvelope'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden (missing manage_rbac)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: Permission already exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationErrorEnvelope'
+
+  /api/v1/rbac/roles/{role}/permissions:
+    get:
+      tags: [RBAC]
+      summary: List permissions granted to a role
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: role
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RolePermissionsEnvelope'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Role not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+    post:
+      tags: [RBAC]
+      summary: Grant permissions to a role (requires manage_rbac)
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: role
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GrantPermissionsRequest'
+      responses:
+        '200':
+          description: Permissions granted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleEnvelope'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Role or permission not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationErrorEnvelope'
+
+  /api/v1/rbac/roles/{role}/permissions/{permission}:
+    delete:
+      tags: [RBAC]
+      summary: Revoke a permission from a role (requires manage_rbac)
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: role
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: permission
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Permission revoked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleEnvelope'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Role or permission not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/rbac/me/permissions:
+    get:
+      tags: [RBAC]
+      summary: Get the caller's effective permissions
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EffectivePermissionsEnvelope'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/totp/enroll:
+    post:
+      tags: [TOTP]
+      summary: Start TOTP enrollment (returns secret, QR URL, backup codes)
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Enrollment started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TOTPEnrollEnvelope'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: Already enabled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/totp/verify-enrollment:
+    post:
+      tags: [TOTP]
+      summary: Verify enrollment with a TOTP code
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TOTPCodeRequest'
+      responses:
+        '200':
+          description: TOTP enabled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleEnvelope'
+        '401':
+          description: Invalid TOTP code
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: Enrollment not started or already enabled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationErrorEnvelope'
+
+  /api/v1/totp/disable:
+    post:
+      tags: [TOTP]
+      summary: Disable TOTP (requires password + code)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TOTPDisableRequest'
+      responses:
+        '200':
+          description: TOTP disabled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleEnvelope'
+        '401':
+          description: Invalid password or code
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: TOTP not enabled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationErrorEnvelope'
+
+  /api/v1/totp/backup-codes/regenerate:
+    post:
+      tags: [TOTP]
+      summary: Regenerate backup codes (requires password)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TOTPRegenerateBackupRequest'
+      responses:
+        '200':
+          description: New backup codes returned (show once)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TOTPBackupCodesEnvelope'
+        '401':
+          description: Invalid password
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: TOTP not enabled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationErrorEnvelope'
+
+  /api/v1/totp/status:
+    get:
+      tags: [TOTP]
+      summary: TOTP status for the caller
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TOTPStatusEnvelope'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
 
 components:
   securitySchemes:
@@ -449,146 +873,251 @@ components:
   schemas:
     SimpleEnvelope:
       type: object
-      required: [success, message]
+      required:
+        - success
+        - message
       properties:
-        success: { type: boolean }
-        message: { type: string }
+        success:
+          type: boolean
+        message:
+          type: string
 
     ErrorEnvelope:
       type: object
-      required: [success, message]
+      required:
+        - success
+        - message
       properties:
-        success: { type: boolean, enum: [false] }
-        message: { type: string }
+        success:
+          type: boolean
+          enum: [false]
+        message:
+          type: string
 
     ValidationErrorEnvelope:
       type: object
-      required: [success, message]
+      required:
+        - success
+        - message
       properties:
-        success: { type: boolean, enum: [false] }
-        message: { type: string }
+        success:
+          type: boolean
+          enum: [false]
+        message:
+          type: string
         errors:
           type: array
           items:
             type: object
             properties:
-              field: { type: string }
-              message: { type: string }
+              field:
+                type: string
+              message:
+                type: string
 
     RegisterRequest:
       type: object
-      required: [email, password, profile]
+      required:
+        - email
+        - password
+        - profile
       properties:
-        email: { type: string, format: email, maxLength: 254 }
-        password: { type: string, minLength: 8, maxLength: 128 }
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
         profile:
           type: object
-          required: [full_name]
+          required:
+            - full_name
           properties:
-            full_name: { type: string, minLength: 1, maxLength: 120 }
-            phone: { type: string, maxLength: 32, nullable: true }
+            full_name:
+              type: string
+              minLength: 1
+              maxLength: 120
+            phone:
+              type: string
+              maxLength: 32
+              nullable: true
 
     RegisterResponseEnvelope:
       type: object
       properties:
-        success: { type: boolean }
-        message: { type: string }
+        success:
+          type: boolean
+        message:
+          type: string
         data:
           type: object
           properties:
-            id: { type: integer, format: int64 }
-            email: { type: string, format: email }
-            role: { type: string, example: user }
+            id:
+              type: integer
+              format: int64
+            email:
+              type: string
+              format: email
+            role:
+              type: string
+              example: user
             profile:
               type: object
               properties:
-                full_name: { type: string }
-                phone: { type: string, nullable: true }
-                extra: { type: object, additionalProperties: true }
+                full_name:
+                  type: string
+                phone:
+                  type: string
+                  nullable: true
+                extra:
+                  type: object
+                  additionalProperties: true
 
     LoginRequest:
       type: object
-      required: [email, password]
+      required:
+        - email
+        - password
       properties:
-        email: { type: string, format: email }
-        password: { type: string }
+        email:
+          type: string
+          format: email
+        password:
+          type: string
 
     RefreshRequest:
       type: object
-      required: [refresh_token]
+      required:
+        - refresh_token
       properties:
-        refresh_token: { type: string }
+        refresh_token:
+          type: string
 
     ChangePasswordRequest:
       type: object
-      required: [current_password, new_password]
+      required:
+        - current_password
+        - new_password
       properties:
-        current_password: { type: string }
-        new_password: { type: string, minLength: 8, maxLength: 128 }
+        current_password:
+          type: string
+        new_password:
+          type: string
+          minLength: 8
+          maxLength: 128
 
     TokenResponseEnvelope:
       type: object
       properties:
-        success: { type: boolean }
-        message: { type: string }
+        success:
+          type: boolean
+        message:
+          type: string
         data:
           type: object
           properties:
-            token_type: { type: string, example: Bearer }
-            access_token: { type: string }
-            access_token_expires_at: { type: string, format: date-time }
-            refresh_token: { type: string }
-            refresh_token_expires_at: { type: string, format: date-time }
-            session_id: { type: string, format: uuid }
+            token_type:
+              type: string
+              example: Bearer
+            access_token:
+              type: string
+            access_token_expires_at:
+              type: string
+              format: date-time
+            refresh_token:
+              type: string
+            refresh_token_expires_at:
+              type: string
+              format: date-time
+            session_id:
+              type: string
+              format: uuid
 
     MeResponseEnvelope:
       type: object
       properties:
-        success: { type: boolean }
-        message: { type: string }
+        success:
+          type: boolean
+        message:
+          type: string
         data:
           type: object
           properties:
-            id: { type: integer, format: int64 }
-            email: { type: string, format: email }
-            role: { type: string }
+            id:
+              type: integer
+              format: int64
+            email:
+              type: string
+              format: email
+            role:
+              type: string
             profile:
               type: object
               properties:
-                full_name: { type: string }
-                phone: { type: string, nullable: true }
-                extra: { type: object, additionalProperties: true }
+                full_name:
+                  type: string
+                phone:
+                  type: string
+                  nullable: true
+                extra:
+                  type: object
+                  additionalProperties: true
 
     Session:
       type: object
       properties:
-        id: { type: string, format: uuid }
-        device_name: { type: string, nullable: true }
-        ip_address: { type: string, nullable: true }
-        user_agent: { type: string, nullable: true }
-        expires_at: { type: string, format: date-time }
-        created_at: { type: string, format: date-time }
-        last_used_at: { type: string, format: date-time }
-        current: { type: boolean }
+        id:
+          type: string
+          format: uuid
+        device_name:
+          type: string
+          nullable: true
+        ip_address:
+          type: string
+          nullable: true
+        user_agent:
+          type: string
+          nullable: true
+        expires_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type: string
+          format: date-time
+        current:
+          type: boolean
 
     SessionsListEnvelope:
       type: object
       properties:
-        success: { type: boolean }
-        message: { type: string }
+        success:
+          type: boolean
+        message:
+          type: string
         data:
           type: object
           properties:
             sessions:
               type: array
-              items: { $ref: '#/components/schemas/Session' }
+              items:
+                $ref: '#/components/schemas/Session'
 
     UpdateProfileRequest:
       type: object
       description: All fields are optional; at least one is required.
       properties:
-        full_name: { type: string, minLength: 1, maxLength: 120 }
-        phone: { type: string, maxLength: 32 }
+        full_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        phone:
+          type: string
+          maxLength: 32
         extra:
           type: object
           additionalProperties: true
@@ -597,92 +1126,205 @@ components:
     ProfileEnvelope:
       type: object
       properties:
-        success: { type: boolean }
-        message: { type: string }
+        success:
+          type: boolean
+        message:
+          type: string
         data:
           type: object
           properties:
-            user_id: { type: integer, format: int64 }
-            full_name: { type: string }
-            phone: { type: string, nullable: true }
-            extra: { type: object, additionalProperties: true }
-            updated_at: { type: string, format: date-time }
+            user_id:
+              type: integer
+              format: int64
+            full_name:
+              type: string
+            phone:
+              type: string
+              nullable: true
+            extra:
+              type: object
+              additionalProperties: true
+            updated_at:
+              type: string
+              format: date-time
 
-    /api/v1/rbac/permissions:
-      get:
-        tags: [RBAC]
-        summary: List permissions
-        security: [{ bearerAuth: [] }]
-        responses:
-          '200': { description: OK }
-      post:
-        tags: [RBAC]
-        summary: Create permission (requires manage_rbac)
-        security: [{ bearerAuth: [] }]
-        requestBody:
-          required: true
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [name]
-                properties:
-                  name: { type: string }
-                  description: { type: string }
-        responses:
-          '201': { description: Created }
-          '403': { description: Forbidden }
-          '409': { description: Already exists }
+    Permission:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+          example: manage_rbac
+        description:
+          type: string
+          nullable: true
 
-    /api/v1/rbac/roles/{role}/permissions:
-      get:
-        tags: [RBAC]
-        summary: List role permissions
-        security: [{ bearerAuth: [] }]
-        parameters:
-          - { in: path, name: role, required: true, schema: { type: string } }
-        responses:
-          '200': { description: OK }
-          '404': { description: Role not found }
-      post:
-        tags: [RBAC]
-        summary: Grant permissions to role (requires manage_rbac)
-        security: [{ bearerAuth: [] }]
-        parameters:
-          - { in: path, name: role, required: true, schema: { type: string } }
-        requestBody:
-          required: true
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [permissions]
-                properties:
-                  permissions:
-                    type: array
-                    items: { type: string }
-        responses:
-          '200': { description: Granted }
-          '403': { description: Forbidden }
-          '404': { description: Role or permission not found }
+    CreatePermissionRequest:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description:
+          type: string
+          maxLength: 255
+          nullable: true
 
-    /api/v1/rbac/roles/{role}/permissions/{permission}:
-      delete:
-        tags: [RBAC]
-        summary: Revoke permission from role (requires manage_rbac)
-        security: [{ bearerAuth: [] }]
-        parameters:
-          - { in: path, name: role, required: true, schema: { type: string } }
-          - { in: path, name: permission, required: true, schema: { type: string } }
-        responses:
-          '200': { description: Revoked }
-          '403': { description: Forbidden }
-          '404': { description: Not found }
+    PermissionEnvelope:
+      type: object
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/Permission'
 
-    /api/v1/rbac/me/permissions:
-      get:
-        tags: [RBAC]
-        summary: Caller's effective permissions
-        security: [{ bearerAuth: [] }]
-        responses:
-          '200': { description: OK }
+    PermissionsListEnvelope:
+      type: object
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+        data:
+          type: object
+          properties:
+            permissions:
+              type: array
+              items:
+                $ref: '#/components/schemas/Permission'
+
+    GrantPermissionsRequest:
+      type: object
+      required:
+        - permissions
+      properties:
+        permissions:
+          type: array
+          items:
+            type: string
+
+    RolePermissionsEnvelope:
+      type: object
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+        data:
+          type: object
+          properties:
+            role:
+              type: string
+            permissions:
+              type: array
+              items:
+                type: string
+
+    EffectivePermissionsEnvelope:
+      type: object
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+        data:
+          type: object
+          properties:
+            role:
+              type: string
+            permissions:
+              type: array
+              items:
+                type: string
+
+    TOTPEnrollEnvelope:
+      type: object
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+        data:
+          type: object
+          properties:
+            secret:
+              type: string
+            otpauth_url:
+              type: string
+              format: uri
+            backup_codes:
+              type: array
+              items:
+                type: string
+
+    TOTPCodeRequest:
+      type: object
+      required:
+        - code
+      properties:
+        code:
+          type: string
+          minLength: 6
+          maxLength: 8
+
+    TOTPDisableRequest:
+      type: object
+      required:
+        - password
+        - code
+      properties:
+        password:
+          type: string
+        code:
+          type: string
+          minLength: 6
+          maxLength: 8
+
+    TOTPRegenerateBackupRequest:
+      type: object
+      required:
+        - password
+      properties:
+        password:
+          type: string
+
+    TOTPBackupCodesEnvelope:
+      type: object
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+        data:
+          type: object
+          properties:
+            backup_codes:
+              type: array
+              items:
+                type: string
+
+    TOTPStatusEnvelope:
+      type: object
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+        data:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+            enrolled_at:
+              type: string
+              format: date-time
+              nullable: true
+            backup_codes_remaining:
+              type: integer

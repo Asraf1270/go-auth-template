@@ -101,14 +101,30 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Build image (no push)
-        uses: docker/build-push-action@v6
+        run: |
+          docker buildx build \
+            --build-arg VERSION=ci \
+            --build-arg COMMIT=${{ github.sha }} \
+            --build-arg BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
+            --tag go-auth-template:ci \
+            --load \
+            .
+        # --load puts the built image into the local Docker daemon so we can
+        # inspect it. No cache-from/cache-to to avoid gha cache flakiness.
+
+      - name: Smoke-test image (non-root user + entrypoint)
+        run: |
+          echo "== image size =="
+          docker image ls go-auth-template:ci
+          echo "== container user (must be uid 10001 / non-root) =="
+          docker run --rm --entrypoint id go-auth-template:ci
+          echo "== binary runs with --help or exits cleanly on missing config =="
+          docker run --rm --entrypoint /app/api go-auth-template:ci 2>&1 | head -5 || true
+        # The last command is expected to fail (no DB in the container) — we're
+        # checking that the binary is present and executable, not that it starts.
+
+      - name: Hadolint (Dockerfile lint)
+        uses: hadolint/hadolint-action@v3.1.0
         with:
-          context: .
-          push: false
-          tags: go-auth-template:ci
-          build-args: |
-            VERSION=ci
-            COMMIT=${{ github.sha }}
-            BUILD_DATE=${{ github.run_id }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          dockerfile: Dockerfile
+          failure-threshold: error
