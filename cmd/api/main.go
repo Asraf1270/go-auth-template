@@ -11,11 +11,15 @@ import (
 	"github.com/Asraf1270/go-auth-template/internal/authorization"
 	"github.com/Asraf1270/go-auth-template/internal/config"
 	"github.com/Asraf1270/go-auth-template/internal/database"
+	"github.com/Asraf1270/go-auth-template/internal/mailer"
 	"github.com/Asraf1270/go-auth-template/internal/middleware"
 	"github.com/Asraf1270/go-auth-template/internal/profile"
 	"github.com/Asraf1270/go-auth-template/internal/security"
 	"github.com/Asraf1270/go-auth-template/internal/server"
 	"github.com/Asraf1270/go-auth-template/internal/session"
+	"github.com/Asraf1270/go-auth-template/modules/verification"
+	veremail "github.com/Asraf1270/go-auth-template/modules/verification/email"
+	verotp "github.com/Asraf1270/go-auth-template/modules/verification/otp"
 )
 
 func main() {
@@ -79,14 +83,62 @@ func main() {
 	// Authorization module
 	authzRepo := authorization.NewRepository(db.DB)
 
+	// Mailer (no-op unless MAIL_ENABLED=true)
+	var m mailer.Mailer
+	if cfg.Mailer.Enabled {
+		m = &mailer.SMTPMailer{
+			Host:     cfg.Mailer.Host,
+			Port:     cfg.Mailer.Port,
+			Username: cfg.Mailer.Username,
+			Password: cfg.Mailer.Password,
+			From:     cfg.Mailer.From,
+		}
+	} else {
+		m = mailer.NewNoop()
+	}
+
+	// Verification module (optional) — MUST come before NewRouter
+	var verificationHandler *verification.Handler
+	if cfg.Verification.Enabled {
+		verRepo := verification.NewRepository(db.DB)
+
+		var provider verification.VerificationProvider
+		switch cfg.Verification.Provider {
+		case "email":
+			provider = veremail.NewProvider(
+				verRepo,
+				m,
+				authRepo,
+				cfg.Verification.EmailTokenTTL,
+				cfg.Verification.EmailBaseURL,
+			)
+		case "otp":
+			provider = verotp.NewProvider(
+				verRepo,
+				verotp.NewLogSMSSender(log.Printf),
+				profileRepo,
+				cfg.Verification.OTPTTL,
+				cfg.Verification.OTPMaxAttempts,
+				cfg.Verification.OTPCodeLength,
+			)
+		default:
+			log.Fatalf("unknown VERIFICATION_PROVIDER: %q", cfg.Verification.Provider)
+		}
+
+		verSvc := verification.NewService(verRepo, provider)
+		verificationHandler = verification.NewHandler(verSvc)
+	}
+
 	router := server.NewRouter(server.Deps{
-		AuthHandler:     authHandler,
-		ProfileHandler:  profileHandler,
-		JWT:             jwt,
-		AuthzRepo:       authzRepo,
-		AuthorizationOn: cfg.Auth.AuthorizationEnabled,
-		RateLimitStore:  middleware.NewMemoryStore(),
-		CORSOrigins:     cfg.App.CORSOrigins,
+		AuthHandler:         authHandler,
+		ProfileHandler:      profileHandler,
+		VerificationHandler: verificationHandler,
+		JWT:                 jwt,
+		AuthzRepo:           authzRepo,
+		AuthorizationOn:     cfg.Auth.AuthorizationEnabled,
+		RateLimitStore:      middleware.NewMemoryStore(),
+		CORSOrigins:         cfg.App.CORSOrigins,
+		VerificationEnabled: cfg.Verification.Enabled,
 	})
 	srv := server.New(cfg, router)
 

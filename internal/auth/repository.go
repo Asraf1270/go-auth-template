@@ -199,10 +199,39 @@ func (r *Repository) SetStatus(ctx context.Context, userID int64, status string)
 	return nil
 }
 
+// EmailFor returns the user's email address (for verification providers).
+func (r *Repository) EmailFor(ctx context.Context, userID int64) (string, error) {
+	var email string
+	err := r.db.QueryRowContext(ctx, `SELECT email FROM users WHERE id = $1`, userID).Scan(&email)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		return "", fmt.Errorf("email for: %w", err)
+	}
+	return email, nil
+}
+
 func isUniqueViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		return pgErr.Code == "23505"
 	}
 	return false
+}
+
+// PhoneFor returns the user's phone number (empty string if unset).
+func (r *Repository) PhoneFor(ctx context.Context, userID int64) (string, error) {
+	var phone sql.NullString
+	err := r.db.QueryRowContext(ctx, `SELECT phone FROM profiles WHERE user_id = $1`, userID).Scan(&phone)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		return "", fmt.Errorf("phone for: %w", err)
+	}
+	if phone.Valid {
+		return phone.String, nil
+	}
+	return "", nil
 }

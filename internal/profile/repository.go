@@ -113,3 +113,22 @@ func joinComma(parts []string) string {
 	}
 	return out
 }
+
+// PhoneFor returns the user's phone number (empty string if unset).
+// Used by the OTP verification provider.
+func (r *Repository) PhoneFor(ctx context.Context, userID int64) (string, error) {
+	var phone sql.NullString
+	err := r.db.QueryRowContext(ctx,
+		`SELECT phone FROM profiles WHERE user_id = $1`, userID,
+	).Scan(&phone)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		return "", fmt.Errorf("phone for: %w", err)
+	}
+	if phone.Valid {
+		return phone.String, nil
+	}
+	return "", nil
+}

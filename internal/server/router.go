@@ -13,16 +13,19 @@ import (
 	appmw "github.com/Asraf1270/go-auth-template/internal/middleware"
 	"github.com/Asraf1270/go-auth-template/internal/profile"
 	"github.com/Asraf1270/go-auth-template/internal/security"
+	"github.com/Asraf1270/go-auth-template/modules/verification"
 )
 
 type Deps struct {
-	AuthHandler     *auth.Handler
-	ProfileHandler  *profile.Handler
-	JWT             *security.JWTManager
-	AuthzRepo       *authorization.Repository
-	AuthorizationOn bool
-	RateLimitStore  appmw.RateLimitStore
-	CORSOrigins     []string
+	AuthHandler         *auth.Handler
+	ProfileHandler      *profile.Handler
+	VerificationHandler *verification.Handler
+	JWT                 *security.JWTManager
+	AuthzRepo           *authorization.Repository
+	AuthorizationOn     bool
+	RateLimitStore      appmw.RateLimitStore
+	CORSOrigins         []string
+	VerificationEnabled bool
 }
 
 func NewRouter(deps Deps) http.Handler {
@@ -86,6 +89,33 @@ func NewRouter(deps Deps) http.Handler {
 			r.Get("/", deps.ProfileHandler.Get)
 			r.Patch("/", deps.ProfileHandler.Update)
 		})
+
+		if deps.VerificationEnabled && deps.VerificationHandler != nil {
+			r.Route("/verification", func(r chi.Router) {
+				// Status is available for both providers; requires auth.
+				r.Group(func(r chi.Router) {
+					r.Use(appmw.Authenticate(deps.JWT))
+					r.Use(appmw.WithPrincipal(fetchRoles))
+					r.Get("/status", deps.VerificationHandler.Status)
+				})
+
+				// Send: requires auth.
+				r.Group(func(r chi.Router) {
+					r.Use(appmw.Authenticate(deps.JWT))
+					r.Use(appmw.WithPrincipal(fetchRoles))
+					r.Post("/email/send", deps.VerificationHandler.Send)
+					r.Post("/otp/send", deps.VerificationHandler.Send)
+				})
+
+				// Verify: email needs no auth (token in body); OTP needs auth.
+				r.Post("/email/verify", deps.VerificationHandler.Verify)
+				r.Group(func(r chi.Router) {
+					r.Use(appmw.Authenticate(deps.JWT))
+					r.Use(appmw.WithPrincipal(fetchRoles))
+					r.Post("/otp/verify", deps.VerificationHandler.Verify)
+				})
+			})
+		}
 	})
 
 	return r
