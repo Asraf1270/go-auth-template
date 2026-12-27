@@ -19,6 +19,7 @@ type Config struct {
 	Security     SecurityConfig
 	Mailer       MailerConfig
 	Verification VerificationConfig
+	RBAC         RBACConfig
 }
 
 type AppConfig struct {
@@ -78,6 +79,10 @@ type VerificationConfig struct {
 	OTPCodeLength  int
 }
 
+type RBACConfig struct {
+	Enabled bool
+}
+
 // Load reads environment variables (optionally from .env) and returns a validated Config.
 func Load() (*Config, error) {
 	// Load .env if present; ignore error if file does not exist.
@@ -132,6 +137,9 @@ func Load() (*Config, error) {
 			OTPTTL:         getEnvDuration("VERIFICATION_OTP_TTL", 5*time.Minute),
 			OTPMaxAttempts: getEnvInt("VERIFICATION_OTP_MAX_ATTEMPTS", 5),
 			OTPCodeLength:  getEnvInt("VERIFICATION_OTP_CODE_LENGTH", 6),
+		},
+		RBAC: RBACConfig{
+			Enabled: getEnvBool("RBAC_ENABLED", false),
 		},
 	}
 
