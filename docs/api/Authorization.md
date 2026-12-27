@@ -55,3 +55,21 @@ Authenticated admin (when assigned)	extended access if endpoints require it
 Authenticated with other role	as configured by endpoint
 No endpoint currently requires admin; when a project adds admin features it
 should use RequireRole("admin") in a route group.
+
+
+## Requiring verified accounts
+
+Verification is independent of authorization. If a feature should require a
+verified email (or phone), enforce it per endpoint using the verification
+service:
+
+```go
+verified, err := verificationSvc.IsVerified(ctx, userID, verification.ChannelEmail)
+if err != nil {
+    // 500
+    return
+}
+if !verified {
+    response.Error(w, http.StatusForbidden, "Email verification required.")
+    return
+}
