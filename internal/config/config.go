@@ -83,6 +83,13 @@ type RBACConfig struct {
 	Enabled bool
 }
 
+type TOTPConfig struct {
+	Enabled         bool
+	Issuer          string
+	EncryptionKey   string // base64-encoded 32-byte key
+	BackupCodeCount int
+}
+
 // Load reads environment variables (optionally from .env) and returns a validated Config.
 func Load() (*Config, error) {
 	// Load .env if present; ignore error if file does not exist.
@@ -141,6 +148,13 @@ func Load() (*Config, error) {
 		RBAC: RBACConfig{
 			Enabled: getEnvBool("RBAC_ENABLED", false),
 		},
+
+		TOTP: TOTPConfig{
+			Enabled:         getEnvBool("TOTP_ENABLED", false),
+			Issuer:          getEnv("TOTP_ISSUER", "GoAuth"),
+			EncryptionKey:   getEnv("TOTP_ENCRYPTION_KEY", ""),
+			BackupCodeCount: getEnvInt("TOTP_BACKUP_CODE_COUNT", 10),
+		},
 	}
 
 	if err := cfg.Validate(); err != nil {
@@ -172,6 +186,17 @@ func (c *Config) Validate() error {
 	}
 	if c.Tokens.JWTAudience == "" {
 		return fmt.Errorf("JWT_AUDIENCE is required")
+	}
+	if c.TOTP.Enabled {
+		if c.TOTP.Issuer == "" {
+			return fmt.Errorf("TOTP_ISSUER is required when TOTP_ENABLED=true")
+		}
+		if c.TOTP.EncryptionKey == "" {
+			return fmt.Errorf("TOTP_ENCRYPTION_KEY is required when TOTP_ENABLED=true")
+		}
+		if c.TOTP.BackupCodeCount < 1 || c.TOTP.BackupCodeCount > 20 {
+			return fmt.Errorf("TOTP_BACKUP_CODE_COUNT must be between 1 and 20")
+		}
 	}
 	return nil
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/Asraf1270/go-auth-template/internal/security"
 	"github.com/Asraf1270/go-auth-template/internal/session"
+	"github.com/Asraf1270/go-auth-template/modules/totp"
 )
 
 type Service struct {
@@ -27,6 +28,7 @@ type Service struct {
 	accessTTL   time.Duration
 	refreshTTL  time.Duration
 	validate    *validator.Validate
+	totp        TOTPChecker
 }
 
 func NewService(
@@ -125,6 +127,12 @@ type ClientInfo struct {
 	UserAgent  *string
 }
 
+// TOTPChecker is implemented by modules/totp.Service when TOTP is enabled.
+type TOTPChecker interface {
+	IsEnabled(ctx context.Context, userID int64) (bool, error)
+	VerifyLoginCode(ctx context.Context, userID int64, code string) error
+}
+
 func (s *Service) Login(ctx context.Context, req LoginRequest, info ClientInfo) (*TokenResponse, error) {
 	if err := s.validate.Struct(req); err != nil {
 		return nil, &ValidationError{Err: err}
@@ -184,6 +192,25 @@ func (s *Service) Login(ctx context.Context, req LoginRequest, info ClientInfo) 
 		return nil, ErrInvalidCredentials
 	}
 
+	// 5. TOTP check (if enabled for this user)
+	if s.totp != nil {
+		enabled, err := s.totp.IsEnabled(ctx, user.ID)
+		if err != nil {
+			return nil, err
+		}
+		if enabled {
+			if req.TOTPCode == "" {
+				return nil, ErrTOTPRequired
+			}
+			if err := s.totp.VerifyLoginCode(ctx, user.ID, req.TOTPCode); err != nil {
+				if errors.Is(err, totp.ErrCodeReused) {
+					return nil, ErrTOTPCodeReused
+				}
+				return nil, ErrInvalidTOTPCode
+			}
+		}
+	}
+
 	// 5. On success: record success (resets counter logically), clear failures
 	_ = s.attempts.Record(ctx, email, info.IPAddress, true)
 	_ = s.attempts.ClearFailuresFor(ctx, email)
@@ -239,6 +266,9 @@ func (s *Service) Login(ctx context.Context, req LoginRequest, info ClientInfo) 
 		RefreshTokenExp: refreshExp,
 		SessionID:       sessionID,
 	}, nil
+}
+func (s *Service) SetTOTPChecker(t TOTPChecker) {
+	s.totp = t
 }
 
 // --- Refresh ---

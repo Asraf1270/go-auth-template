@@ -26,6 +26,7 @@ type RegisterResponse struct {
 type LoginRequest struct {
 	Email    string `json:"email" validate:"required,email"`
 	Password string `json:"password" validate:"required"`
+	TOTPCode string `json:"totp_code,omitempty"`
 }
 
 // TokenResponse is returned on login and refresh.
