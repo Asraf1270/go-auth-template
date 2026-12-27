@@ -82,7 +82,7 @@ func (h *Handler) Disable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.svc.Disable(r.Context(), claims.UserID, user.PasswordHash, req); err != nil {
+	if err := h.svc.Disable(r.Context(), claims.UserID, req); err != nil {
 		h.writeError(w, err)
 		return
 	}
@@ -114,7 +114,7 @@ func (h *Handler) RegenerateBackupCodes(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	codes, err := h.svc.RegenerateBackupCodes(r.Context(), claims.UserID, user.PasswordHash, req.Password)
+	codes, err := h.svc.RegenerateBackupCodes(r.Context(), claims.UserID)
 	if err != nil {
 		h.writeError(w, err)
 		return

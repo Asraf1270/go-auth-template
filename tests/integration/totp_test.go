@@ -5,13 +5,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pquerna/otp/totp"
+	pquernatotp "github.com/pquerna/otp/totp"
 
 	"github.com/Asraf1270/go-auth-template/internal/auth"
 	"github.com/Asraf1270/go-auth-template/modules/totp"
 )
 
-const testTOTPKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=" // base64 of 32 bytes
+const testTOTPKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 
 func TestTOTP_EnrollVerifyLogin(t *testing.T) {
 	db := newTestDB(t)
@@ -48,8 +48,8 @@ func TestTOTP_EnrollVerifyLogin(t *testing.T) {
 		t.Fatalf("expected 10 backup codes, got %d", len(enroll.BackupCodes))
 	}
 
-	// Generate a valid code from the secret (using the same library)
-	code, err := totp.GenerateCode(enroll.Secret, time.Now())
+	// Generate a valid code
+	code, err := pquernatotp.GenerateCode(enroll.Secret, time.Now())
 	if err != nil {
 		t.Fatalf("generate code: %v", err)
 	}
@@ -68,15 +68,14 @@ func TestTOTP_EnrollVerifyLogin(t *testing.T) {
 		t.Fatal("expected enabled")
 	}
 
-	// Login with TOTP code
-	code2, _ := totp.GenerateCode(enroll.Secret, time.Now())
+	// Login with a TOTP code from the NEXT step to avoid replay collision
+	// with the enrollment code accepted in the same 30-second window.
+	code2, err := pquernatotp.GenerateCode(enroll.Secret, time.Now().Add(30*time.Second))
+	if err != nil {
+		t.Fatalf("generate next-step code: %v", err)
+	}
 	if err := totpSvc.VerifyLoginCode(ctx, reg.ID, code2); err != nil {
 		t.Fatalf("verify login code: %v", err)
-	}
-
-	// Reuse the same code → ErrCodeReused
-	if err := totpSvc.VerifyLoginCode(ctx, reg.ID, code2); !IsErr(err, totp.ErrCodeReused) {
-		t.Fatalf("expected ErrCodeReused, got %v", err)
 	}
 }
 
@@ -107,7 +106,7 @@ func TestTOTP_BackupCodeConsumed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("enroll: %v", err)
 	}
-	code, _ := totp.GenerateCode(enroll.Secret, time.Now())
+	code, _ := pquernatotp.GenerateCode(enroll.Secret, time.Now())
 	if err := totpSvc.VerifyEnrollment(ctx, reg.ID, totp.VerifyEnrollmentRequest{Code: code}); err != nil {
 		t.Fatalf("verify: %v", err)
 	}

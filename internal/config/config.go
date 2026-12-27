@@ -20,6 +20,7 @@ type Config struct {
 	Mailer       MailerConfig
 	Verification VerificationConfig
 	RBAC         RBACConfig
+	TOTP         TOTPConfig
 }
 
 type AppConfig struct {
@@ -86,7 +87,7 @@ type RBACConfig struct {
 type TOTPConfig struct {
 	Enabled         bool
 	Issuer          string
-	EncryptionKey   string // base64-encoded 32-byte key
+	EncryptionKey   string
 	BackupCodeCount int
 }
 

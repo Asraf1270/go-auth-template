@@ -2,13 +2,12 @@ package totp
 
 import (
 	"context"
+	"crypto/subtle"
 	"fmt"
 	"time"
 
 	"github.com/go-playground/validator/v10"
 	"github.com/pquerna/otp/totp"
-
-	appmw "github.com/Asraf1270/go-auth-template/internal/middleware"
 )
 
 type Service struct {
@@ -30,7 +29,6 @@ func NewService(repo *Repository, issuer, encryptionKey string, backupCodeCount 
 }
 
 // Enroll generates a new TOTP secret + QR URI + backup codes.
-// The enrollment is stored in a "disabled" state until VerifyEnrollment succeeds.
 func (s *Service) Enroll(ctx context.Context, userID int64, email string) (*EnrollResponse, error) {
 	key, err := totp.Generate(totp.GenerateOpts{
 		Issuer:      s.issuer,
@@ -50,7 +48,6 @@ func (s *Service) Enroll(ctx context.Context, userID int64, email string) (*Enro
 		return nil, err
 	}
 
-	// Generate backup codes
 	codes, hashes, err := s.generateBackupCodes()
 	if err != nil {
 		return nil, err
@@ -88,7 +85,6 @@ func (s *Service) VerifyEnrollment(ctx context.Context, userID int64, req Verify
 		return fmt.Errorf("decrypt: %w", err)
 	}
 
-	// Validate with ±1 step skew (RFC 6238 recommends at most 1 step)
 	if !totp.Validate(req.Code, secret) {
 		return ErrInvalidCode
 	}
@@ -97,15 +93,16 @@ func (s *Service) VerifyEnrollment(ctx context.Context, userID int64, req Verify
 		return err
 	}
 
-	// Record the step to prevent immediate replay of the enrollment code
-	step := currentStep()
-	_ = s.repo.UpdateLastStep(ctx, userID, step)
+	if step, ok := findMatchingStep(secret, req.Code, time.Now()); ok {
+		_ = s.repo.UpdateLastStep(ctx, userID, step)
+	}
 
 	return nil
 }
 
-// Disable disables TOTP. Requires password re-verification and a valid code.
-func (s *Service) Disable(ctx context.Context, userID int64, passwordHash, req DisableRequest) error {
+// Disable disables TOTP. The caller (handler) must have verified the password
+// before calling this method. Only the TOTP/backup code is verified here.
+func (s *Service) Disable(ctx context.Context, userID int64, req DisableRequest) error {
 	if err := s.validate.Struct(req); err != nil {
 		return &ValidationError{Err: err}
 	}
@@ -118,12 +115,6 @@ func (s *Service) Disable(ctx context.Context, userID int64, passwordHash, req D
 		return ErrNotEnabled
 	}
 
-	// Verify password
-	if !verifyPassword(req.Password, passwordHash) {
-		return ErrInvalidPassword
-	}
-
-	// Verify TOTP code (or backup code)
 	if err := s.verifyCodeOrBackup(ctx, userID, u, req.Code); err != nil {
 		return err
 	}
@@ -132,16 +123,14 @@ func (s *Service) Disable(ctx context.Context, userID int64, passwordHash, req D
 }
 
 // RegenerateBackupCodes replaces all backup codes with fresh ones.
-func (s *Service) RegenerateBackupCodes(ctx context.Context, userID int64, passwordHash, password string) ([]string, error) {
+// The caller (handler) must have verified the password first.
+func (s *Service) RegenerateBackupCodes(ctx context.Context, userID int64) ([]string, error) {
 	u, err := s.repo.Get(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
 	if u == nil || !u.Enabled {
 		return nil, ErrNotEnabled
-	}
-	if !verifyPassword(password, passwordHash) {
-		return nil, ErrInvalidPassword
 	}
 
 	codes, hashes, err := s.generateBackupCodes()
@@ -170,9 +159,7 @@ func (s *Service) Status(ctx context.Context, userID int64) (*StatusResponse, er
 	}, nil
 }
 
-// --- Login integration ---
-
-// IsEnabled reports whether the user has TOTP enabled.
+// IsEnabled reports whether the user has TOTP enabled. Satisfies auth.TOTPChecker.
 func (s *Service) IsEnabled(ctx context.Context, userID int64) (bool, error) {
 	u, err := s.repo.Get(ctx, userID)
 	if err != nil {
@@ -182,7 +169,7 @@ func (s *Service) IsEnabled(ctx context.Context, userID int64) (bool, error) {
 }
 
 // VerifyLoginCode validates a TOTP code (or backup code) during login.
-// Enforces replay protection: a code from an already-accepted time step is rejected.
+// Enforces replay protection. Satisfies auth.TOTPChecker.
 func (s *Service) VerifyLoginCode(ctx context.Context, userID int64, code string) error {
 	u, err := s.repo.Get(ctx, userID)
 	if err != nil {
@@ -195,27 +182,22 @@ func (s *Service) VerifyLoginCode(ctx context.Context, userID int64, code string
 }
 
 func (s *Service) verifyCodeOrBackup(ctx context.Context, userID int64, u *UserTOTP, code string) error {
-	// Try TOTP first
 	secret, err := DecryptSecret(u.SecretEncrypted, s.encryptionKey)
 	if err != nil {
 		return fmt.Errorf("decrypt: %w", err)
 	}
 
-	// Validate with skew window; totp.Validate uses ±1 step by default
-	if totp.Validate(code, secret) {
-		// Replay protection: compute the matched step and compare
-		step := currentStep()
+	if step, ok := findMatchingStep(secret, code, time.Now()); ok {
 		if step <= u.LastAcceptedStep {
 			return ErrCodeReused
 		}
-		// Advance the stored step atomically (best effort; DB update)
 		if err := s.repo.UpdateLastStep(ctx, userID, step); err != nil {
 			return err
 		}
 		return nil
 	}
 
-	// Fall back to backup code
+	// Fallback: backup code
 	hash := HashBackupCode(code)
 	ok, err := s.repo.ConsumeBackupCode(ctx, userID, hash)
 	if err != nil {
@@ -226,6 +208,22 @@ func (s *Service) verifyCodeOrBackup(ctx context.Context, userID int64, u *UserT
 	}
 
 	return ErrInvalidCode
+}
+
+// findMatchingStep returns the TOTP step for which `code` matches `secret` at
+// time t, checking the RFC 6238 recommended skew of ±1 step.
+func findMatchingStep(secret, code string, t time.Time) (int64, bool) {
+	for _, offset := range []int64{0, -30, 30} {
+		step := (t.Unix() + offset) / 30
+		expected, err := totp.GenerateCode(secret, time.Unix(step*30, 0))
+		if err != nil {
+			continue
+		}
+		if subtle.ConstantTimeCompare([]byte(expected), []byte(code)) == 1 {
+			return step, true
+		}
+	}
+	return 0, false
 }
 
 func (s *Service) generateBackupCodes() (codes []string, hashes []string, err error) {
@@ -240,28 +238,13 @@ func (s *Service) generateBackupCodes() (codes []string, hashes []string, err er
 	return codes, hashes, nil
 }
 
-// currentStep returns the current TOTP time step (30-second periods).
 func currentStep() int64 {
 	return time.Now().Unix() / 30
 }
 
-// verifyPassword is a small helper; the auth service already has the password
-// hash from the login flow, so the caller passes it in.
-func verifyPassword(plain, hash string) bool {
-	// This will be replaced by the caller passing a verifier.
-	// Placeholder: the handler passes the real check.
-	_ = plain
-	_ = hash
-	return true
-}
-
-// ValidationError wraps validator errors.
 type ValidationError struct {
 	Err error
 }
 
 func (e *ValidationError) Error() string { return e.Err.Error() }
 func (e *ValidationError) Unwrap() error { return e.Err }
-
-// Keep the middleware import used for future hooks; remove if unused.
-var _ = appmw.ClaimsFromContext

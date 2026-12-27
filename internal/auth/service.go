@@ -13,8 +13,15 @@ import (
 
 	"github.com/Asraf1270/go-auth-template/internal/security"
 	"github.com/Asraf1270/go-auth-template/internal/session"
-	"github.com/Asraf1270/go-auth-template/modules/totp"
 )
+
+// TOTPChecker is implemented by modules/totp.Service when TOTP is enabled.
+// Defining this interface here means internal/auth never imports modules/totp,
+// avoiding an import cycle.
+type TOTPChecker interface {
+	IsEnabled(ctx context.Context, userID int64) (bool, error)
+	VerifyLoginCode(ctx context.Context, userID int64, code string) error
+}
 
 type Service struct {
 	repo        *Repository
@@ -55,6 +62,12 @@ func NewService(
 		refreshTTL:  refreshTTL,
 		validate:    validator.New(),
 	}
+}
+
+// SetTOTPChecker attaches a TOTP checker. Called from main.go when TOTP is
+// enabled. Safe to leave unset — login behaves as if TOTP is disabled.
+func (s *Service) SetTOTPChecker(t TOTPChecker) {
+	s.totp = t
 }
 
 // --- Register ---
@@ -127,12 +140,6 @@ type ClientInfo struct {
 	UserAgent  *string
 }
 
-// TOTPChecker is implemented by modules/totp.Service when TOTP is enabled.
-type TOTPChecker interface {
-	IsEnabled(ctx context.Context, userID int64) (bool, error)
-	VerifyLoginCode(ctx context.Context, userID int64, code string) error
-}
-
 func (s *Service) Login(ctx context.Context, req LoginRequest, info ClientInfo) (*TokenResponse, error) {
 	if err := s.validate.Struct(req); err != nil {
 		return nil, &ValidationError{Err: err}
@@ -160,7 +167,6 @@ func (s *Service) Login(ctx context.Context, req LoginRequest, info ClientInfo) 
 		return nil, err
 	}
 	if user == nil {
-		_ = s.attempts.Record(ctx, email, info.IPAddress, false)
 		_ = s.audit.Log(ctx, 0, security.EventLoginFailed, info.IPAddress, info.UserAgent, map[string]any{
 			"email":  email,
 			"reason": "unknown_email",
@@ -203,26 +209,27 @@ func (s *Service) Login(ctx context.Context, req LoginRequest, info ClientInfo) 
 				return nil, ErrTOTPRequired
 			}
 			if err := s.totp.VerifyLoginCode(ctx, user.ID, req.TOTPCode); err != nil {
-				if errors.Is(err, totp.ErrCodeReused) {
-					return nil, ErrTOTPCodeReused
-				}
+				_ = s.attempts.Record(ctx, email, info.IPAddress, false)
+				_ = s.audit.Log(ctx, user.ID, security.EventLoginFailed, info.IPAddress, info.UserAgent, map[string]any{
+					"reason": "invalid_totp",
+				})
 				return nil, ErrInvalidTOTPCode
 			}
 		}
 	}
 
-	// 5. On success: record success (resets counter logically), clear failures
+	// 6. On success: record success (resets counter logically), clear failures
 	_ = s.attempts.Record(ctx, email, info.IPAddress, true)
 	_ = s.attempts.ClearFailuresFor(ctx, email)
 
-	// 6. Rehash if parameters upgraded
+	// 7. Rehash if parameters upgraded
 	if needs, _ := security.NeedsRehash(user.PasswordHash, security.DefaultArgon2Params); needs {
 		if newHash, err := security.HashPassword(req.Password, security.DefaultArgon2Params); err == nil {
 			_ = s.repo.UpdatePassword(ctx, user.ID, newHash)
 		}
 	}
 
-	// 7. Role
+	// 8. Role
 	role, err := s.repo.GetPrimaryRoleForUser(ctx, user.ID)
 	if err != nil {
 		return nil, err
@@ -231,7 +238,7 @@ func (s *Service) Login(ctx context.Context, req LoginRequest, info ClientInfo) 
 		role = s.defaultRole
 	}
 
-	// 8. Session + refresh token (create session first so we can embed its id in the JWT)
+	// 9. Session + refresh token (create session first so we can embed its id in the JWT)
 	rawRefresh, refreshHash, err := security.GenerateRefreshToken()
 	if err != nil {
 		return nil, err
@@ -248,7 +255,7 @@ func (s *Service) Login(ctx context.Context, req LoginRequest, info ClientInfo) 
 		return nil, err
 	}
 
-	// 9. Access token (with session id embedded)
+	// 10. Access token (with session id embedded)
 	accessToken, accessExp, err := s.jwt.Generate(user.ID, user.Email, role, sessionID)
 	if err != nil {
 		return nil, err
@@ -266,9 +273,6 @@ func (s *Service) Login(ctx context.Context, req LoginRequest, info ClientInfo) 
 		RefreshTokenExp: refreshExp,
 		SessionID:       sessionID,
 	}, nil
-}
-func (s *Service) SetTOTPChecker(t TOTPChecker) {
-	s.totp = t
 }
 
 // --- Refresh ---
@@ -456,9 +460,8 @@ func (s *Service) ChangePassword(
 	return nil
 }
 
-// --- Account status (used by future admin API; also safe to call from tests) ---
+// --- Account status ---
 
-// SuspendAccount sets status=suspended and revokes all sessions.
 func (s *Service) SuspendAccount(ctx context.Context, userID int64, info ClientInfo) error {
 	if err := s.repo.SetStatus(ctx, userID, "suspended"); err != nil {
 		return err
@@ -470,7 +473,6 @@ func (s *Service) SuspendAccount(ctx context.Context, userID int64, info ClientI
 	return nil
 }
 
-// DisableAccount sets status=disabled and revokes all sessions.
 func (s *Service) DisableAccount(ctx context.Context, userID int64, info ClientInfo) error {
 	if err := s.repo.SetStatus(ctx, userID, "disabled"); err != nil {
 		return err
@@ -482,7 +484,6 @@ func (s *Service) DisableAccount(ctx context.Context, userID int64, info ClientI
 	return nil
 }
 
-// ActivateAccount sets status=active.
 func (s *Service) ActivateAccount(ctx context.Context, userID int64, info ClientInfo) error {
 	if err := s.repo.SetStatus(ctx, userID, "active"); err != nil {
 		return err
@@ -494,8 +495,6 @@ func (s *Service) ActivateAccount(ctx context.Context, userID int64, info Client
 // --- Session management ---
 
 // ListSessions returns the caller's active sessions.
-// "current" is true for the session whose ID matches the access token's claim,
-// if provided.
 func (s *Service) ListSessions(ctx context.Context, userID int64, currentSessionID string) (*SessionsListResponse, error) {
 	rows, err := s.sessions.ListActiveByUser(ctx, userID)
 	if err != nil {
@@ -519,19 +518,15 @@ func (s *Service) ListSessions(ctx context.Context, userID int64, currentSession
 }
 
 // RevokeSession revokes a single session belonging to userID.
-// Returns ErrSessionNotFound when the session doesn't exist or belongs to
-// another user (ownership enforcement).
 func (s *Service) RevokeSession(ctx context.Context, userID int64, sessionID string, info ClientInfo) error {
 	sess, err := s.sessions.GetByID(ctx, sessionID)
 	if err != nil {
 		return err
 	}
 	if sess == nil || sess.UserID != userID {
-		// Do not reveal whether the id exists for another user.
 		return ErrSessionNotFound
 	}
 	if sess.RevokedAt != nil {
-		// Already revoked — idempotent success.
 		return nil
 	}
 	if err := s.sessions.Revoke(ctx, sess.ID); err != nil {
