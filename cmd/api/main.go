@@ -83,18 +83,6 @@ func main() {
 	// Authorization module
 	authzRepo := authorization.NewRepository(db.DB)
 
-	router := server.NewRouter(server.Deps{
-		AuthHandler:         authHandler,
-		ProfileHandler:      profileHandler,
-		VerificationHandler: verificationHandler,
-		JWT:                 jwt,
-		AuthzRepo:           authzRepo,
-		AuthorizationOn:     cfg.Auth.AuthorizationEnabled,
-		RateLimitStore:      middleware.NewMemoryStore(),
-		CORSOrigins:         cfg.App.CORSOrigins,
-		VerificationEnabled: cfg.Verification.Enabled,
-	})
-
 	// Mailer (no-op unless MAIL_ENABLED=true)
 	var m mailer.Mailer
 	if cfg.Mailer.Enabled {
@@ -109,7 +97,7 @@ func main() {
 		m = mailer.NewNoop()
 	}
 
-	// Verification module (optional)
+	// Verification module (optional) — MUST come before NewRouter
 	var verificationHandler *verification.Handler
 	if cfg.Verification.Enabled {
 		verRepo := verification.NewRepository(db.DB)
@@ -120,15 +108,15 @@ func main() {
 			provider = veremail.NewProvider(
 				verRepo,
 				m,
-				authRepo, // implements EmailFor
+				authRepo,
 				cfg.Verification.EmailTokenTTL,
 				cfg.Verification.EmailBaseURL,
 			)
 		case "otp":
 			provider = verotp.NewProvider(
 				verRepo,
-				verotp.NewLogSMSSender(log.Printf), // swap for a real SMS sender
-				profileRepo,                        // implements PhoneFor
+				verotp.NewLogSMSSender(log.Printf),
+				profileRepo,
 				cfg.Verification.OTPTTL,
 				cfg.Verification.OTPMaxAttempts,
 				cfg.Verification.OTPCodeLength,
@@ -140,6 +128,18 @@ func main() {
 		verSvc := verification.NewService(verRepo, provider)
 		verificationHandler = verification.NewHandler(verSvc)
 	}
+
+	router := server.NewRouter(server.Deps{
+		AuthHandler:         authHandler,
+		ProfileHandler:      profileHandler,
+		VerificationHandler: verificationHandler,
+		JWT:                 jwt,
+		AuthzRepo:           authzRepo,
+		AuthorizationOn:     cfg.Auth.AuthorizationEnabled,
+		RateLimitStore:      middleware.NewMemoryStore(),
+		CORSOrigins:         cfg.App.CORSOrigins,
+		VerificationEnabled: cfg.Verification.Enabled,
+	})
 	srv := server.New(cfg, router)
 
 	if err := srv.Start(ctx); err != nil {
