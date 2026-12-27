@@ -14,4 +14,7 @@ var (
 	ErrPasswordUnchanged  = errors.New("auth: new password must differ from current")
 	ErrUserNotFound       = errors.New("auth: user not found")
 	ErrSessionNotFound    = errors.New("auth: session not found")
+	ErrTOTPRequired       = errors.New("auth: TOTP code required")
+	ErrInvalidTOTPCode    = errors.New("auth: invalid TOTP code")
+	ErrTOTPCodeReused     = errors.New("auth: TOTP code already used")
 )

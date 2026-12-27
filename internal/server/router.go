@@ -14,6 +14,7 @@ import (
 	"github.com/Asraf1270/go-auth-template/internal/profile"
 	"github.com/Asraf1270/go-auth-template/internal/security"
 	"github.com/Asraf1270/go-auth-template/modules/rbac"
+	"github.com/Asraf1270/go-auth-template/modules/totp"
 	"github.com/Asraf1270/go-auth-template/modules/verification"
 )
 
@@ -30,6 +31,8 @@ type Deps struct {
 	CORSOrigins         []string
 	VerificationEnabled bool
 	RBACEnabled         bool
+	TOTPHandler         *totp.Handler
+	TOTPEnabled         bool
 }
 
 func NewRouter(deps Deps) http.Handler {
@@ -139,6 +142,19 @@ func NewRouter(deps Deps) http.Handler {
 					r.Post("/roles/{role}/permissions", deps.RBACHandler.GrantPermissionsToRole)
 					r.Delete("/roles/{role}/permissions/{permission}", deps.RBACHandler.RevokePermissionFromRole)
 				})
+			})
+		}
+
+		if deps.TOTPEnabled && deps.TOTPHandler != nil {
+			r.Route("/totp", func(r chi.Router) {
+				r.Use(appmw.Authenticate(deps.JWT))
+				r.Use(appmw.WithPrincipal(fetchRoles))
+
+				r.Post("/enroll", deps.TOTPHandler.Enroll)
+				r.Post("/verify-enrollment", deps.TOTPHandler.VerifyEnrollment)
+				r.Post("/disable", deps.TOTPHandler.Disable)
+				r.Post("/backup-codes/regenerate", deps.TOTPHandler.RegenerateBackupCodes)
+				r.Get("/status", deps.TOTPHandler.Status)
 			})
 		}
 	})

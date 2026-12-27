@@ -18,6 +18,7 @@ import (
 	"github.com/Asraf1270/go-auth-template/internal/server"
 	"github.com/Asraf1270/go-auth-template/internal/session"
 	"github.com/Asraf1270/go-auth-template/modules/rbac"
+	"github.com/Asraf1270/go-auth-template/modules/totp"
 	"github.com/Asraf1270/go-auth-template/modules/verification"
 	veremail "github.com/Asraf1270/go-auth-template/modules/verification/email"
 	verotp "github.com/Asraf1270/go-auth-template/modules/verification/otp"
@@ -139,6 +140,20 @@ func main() {
 		verificationHandler = verification.NewHandler(verSvc)
 	}
 
+	// TOTP module (optional)
+	var totpHandler *totp.Handler
+	if cfg.TOTP.Enabled {
+		totpRepo := totp.NewRepository(db.DB)
+		totpSvc := totp.NewService(
+			totpRepo,
+			cfg.TOTP.Issuer,
+			cfg.TOTP.EncryptionKey,
+			cfg.TOTP.BackupCodeCount,
+		)
+		totpHandler = totp.NewHandler(totpSvc, authRepo)
+		authService.SetTOTPChecker(totpSvc)
+	}
+
 	router := server.NewRouter(server.Deps{
 		AuthHandler:         authHandler,
 		ProfileHandler:      profileHandler,
@@ -152,6 +167,8 @@ func main() {
 		CORSOrigins:         cfg.App.CORSOrigins,
 		VerificationEnabled: cfg.Verification.Enabled,
 		RBACEnabled:         cfg.RBAC.Enabled,
+		TOTPHandler:         totpHandler,
+		TOTPEnabled:         cfg.TOTP.Enabled,
 	})
 	srv := server.New(cfg, router)
 

@@ -233,6 +233,12 @@ func (h *Handler) writeLoginError(w http.ResponseWriter, r *http.Request, err er
 		response.Error(w, http.StatusUnauthorized, "Invalid email or password.")
 	case errors.Is(err, ErrAccountInactive):
 		response.Error(w, http.StatusForbidden, "Account is not active.")
+	case errors.Is(err, ErrTOTPRequired):
+		response.Error(w, http.StatusUnauthorized, "TOTP code required.")
+	case errors.Is(err, ErrInvalidTOTPCode):
+		response.Error(w, http.StatusUnauthorized, "Invalid TOTP code.")
+	case errors.Is(err, ErrTOTPCodeReused):
+		response.Error(w, http.StatusUnauthorized, "TOTP code already used. Wait for the next code.")
 	default:
 		log.Printf("login error: %v", err)
 		response.Error(w, http.StatusInternalServerError, "Internal server error.")
