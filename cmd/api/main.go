@@ -17,6 +17,7 @@ import (
 	"github.com/Asraf1270/go-auth-template/internal/security"
 	"github.com/Asraf1270/go-auth-template/internal/server"
 	"github.com/Asraf1270/go-auth-template/internal/session"
+	"github.com/Asraf1270/go-auth-template/modules/rbac"
 	"github.com/Asraf1270/go-auth-template/modules/verification"
 	veremail "github.com/Asraf1270/go-auth-template/modules/verification/email"
 	verotp "github.com/Asraf1270/go-auth-template/modules/verification/otp"
@@ -83,6 +84,15 @@ func main() {
 	// Authorization module
 	authzRepo := authorization.NewRepository(db.DB)
 
+	// RBAC module (optional)
+	var rbacHandler *rbac.Handler
+	var rbacService *rbac.Service
+	if cfg.RBAC.Enabled {
+		rbacRepo := rbac.NewRepository(db.DB)
+		rbacService = rbac.NewService(rbacRepo)
+		rbacHandler = rbac.NewHandler(rbacService)
+	}
+
 	// Mailer (no-op unless MAIL_ENABLED=true)
 	var m mailer.Mailer
 	if cfg.Mailer.Enabled {
@@ -133,12 +143,15 @@ func main() {
 		AuthHandler:         authHandler,
 		ProfileHandler:      profileHandler,
 		VerificationHandler: verificationHandler,
+		RBACHandler:         rbacHandler,
+		RBACService:         rbacService,
 		JWT:                 jwt,
 		AuthzRepo:           authzRepo,
 		AuthorizationOn:     cfg.Auth.AuthorizationEnabled,
 		RateLimitStore:      middleware.NewMemoryStore(),
 		CORSOrigins:         cfg.App.CORSOrigins,
 		VerificationEnabled: cfg.Verification.Enabled,
+		RBACEnabled:         cfg.RBAC.Enabled,
 	})
 	srv := server.New(cfg, router)
 

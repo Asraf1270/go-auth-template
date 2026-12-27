@@ -607,3 +607,82 @@ components:
             phone: { type: string, nullable: true }
             extra: { type: object, additionalProperties: true }
             updated_at: { type: string, format: date-time }
+
+    /api/v1/rbac/permissions:
+      get:
+        tags: [RBAC]
+        summary: List permissions
+        security: [{ bearerAuth: [] }]
+        responses:
+          '200': { description: OK }
+      post:
+        tags: [RBAC]
+        summary: Create permission (requires manage_rbac)
+        security: [{ bearerAuth: [] }]
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name]
+                properties:
+                  name: { type: string }
+                  description: { type: string }
+        responses:
+          '201': { description: Created }
+          '403': { description: Forbidden }
+          '409': { description: Already exists }
+
+    /api/v1/rbac/roles/{role}/permissions:
+      get:
+        tags: [RBAC]
+        summary: List role permissions
+        security: [{ bearerAuth: [] }]
+        parameters:
+          - { in: path, name: role, required: true, schema: { type: string } }
+        responses:
+          '200': { description: OK }
+          '404': { description: Role not found }
+      post:
+        tags: [RBAC]
+        summary: Grant permissions to role (requires manage_rbac)
+        security: [{ bearerAuth: [] }]
+        parameters:
+          - { in: path, name: role, required: true, schema: { type: string } }
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [permissions]
+                properties:
+                  permissions:
+                    type: array
+                    items: { type: string }
+        responses:
+          '200': { description: Granted }
+          '403': { description: Forbidden }
+          '404': { description: Role or permission not found }
+
+    /api/v1/rbac/roles/{role}/permissions/{permission}:
+      delete:
+        tags: [RBAC]
+        summary: Revoke permission from role (requires manage_rbac)
+        security: [{ bearerAuth: [] }]
+        parameters:
+          - { in: path, name: role, required: true, schema: { type: string } }
+          - { in: path, name: permission, required: true, schema: { type: string } }
+        responses:
+          '200': { description: Revoked }
+          '403': { description: Forbidden }
+          '404': { description: Not found }
+
+    /api/v1/rbac/me/permissions:
+      get:
+        tags: [RBAC]
+        summary: Caller's effective permissions
+        security: [{ bearerAuth: [] }]
+        responses:
+          '200': { description: OK }

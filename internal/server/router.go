@@ -13,6 +13,7 @@ import (
 	appmw "github.com/Asraf1270/go-auth-template/internal/middleware"
 	"github.com/Asraf1270/go-auth-template/internal/profile"
 	"github.com/Asraf1270/go-auth-template/internal/security"
+	"github.com/Asraf1270/go-auth-template/modules/rbac"
 	"github.com/Asraf1270/go-auth-template/modules/verification"
 )
 
@@ -20,12 +21,15 @@ type Deps struct {
 	AuthHandler         *auth.Handler
 	ProfileHandler      *profile.Handler
 	VerificationHandler *verification.Handler
+	RBACHandler         *rbac.Handler
+	RBACService         *rbac.Service
 	JWT                 *security.JWTManager
 	AuthzRepo           *authorization.Repository
 	AuthorizationOn     bool
 	RateLimitStore      appmw.RateLimitStore
 	CORSOrigins         []string
 	VerificationEnabled bool
+	RBACEnabled         bool
 }
 
 func NewRouter(deps Deps) http.Handler {
@@ -113,6 +117,27 @@ func NewRouter(deps Deps) http.Handler {
 					r.Use(appmw.Authenticate(deps.JWT))
 					r.Use(appmw.WithPrincipal(fetchRoles))
 					r.Post("/otp/verify", deps.VerificationHandler.Verify)
+				})
+			})
+		}
+
+		if deps.RBACEnabled && deps.RBACHandler != nil {
+			r.Route("/rbac", func(r chi.Router) {
+				// All RBAC routes require authentication.
+				r.Use(appmw.Authenticate(deps.JWT))
+				r.Use(appmw.WithPrincipal(fetchRoles))
+
+				// Read endpoints — any authenticated user.
+				r.Get("/permissions", deps.RBACHandler.ListPermissions)
+				r.Get("/roles/{role}/permissions", deps.RBACHandler.ListRolePermissions)
+				r.Get("/me/permissions", deps.RBACHandler.EffectivePermissions)
+
+				// Mutation endpoints — require manage_rbac permission.
+				r.Group(func(r chi.Router) {
+					r.Use(rbac.RequirePermission(deps.RBACService, "manage_rbac"))
+					r.Post("/permissions", deps.RBACHandler.CreatePermission)
+					r.Post("/roles/{role}/permissions", deps.RBACHandler.GrantPermissionsToRole)
+					r.Delete("/roles/{role}/permissions/{permission}", deps.RBACHandler.RevokePermissionFromRole)
 				})
 			})
 		}
